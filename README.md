@@ -1,0 +1,83 @@
+# games.bilalguvenc.com
+
+A free games site: a store page, a list of open lobbies for all games, accounts, friends, invites, favourites, playtime, achievements and reviews. Other people can publish their games too.
+
+The site is static and lives on GitHub Pages. Accounts, data and the lobby server are one Supabase project. Games stay on their own pages and are shown in a frame. Players are connected directly to each other, the server only passes on the first messages.
+
+## Try it on your computer
+
+Node 20 or newer.
+
+```sh
+npm install
+npm run dev     # http://localhost:8420, with its own small database. No Supabase needed
+npm test        # the API against a real Postgres
+npm run build   # the finished site in dist/
+```
+
+Sign up with any made-up address. The first account is the admin. There is a second small game, `examples/starter`, to try lobbies in two windows. Delete `.local` to begin again.
+
+## Put it online, once
+
+Without steps 1 to 3 the site works already, only without lobbies, accounts and reviews.
+
+1. **Database.** Make a new project on [supabase.com](https://supabase.com/dashboard). Open the SQL editor, paste all of `supabase/setup.sql`, press Run. Take a new project and not the one of bilalguvenc.com: that one has sign-ups turned off.
+2. **Address and key.** Under Settings, API Keys, copy the *publishable* key. Put it into `config.json` together with the project address (`https://….supabase.co`). Both are meant to be public. The secret key must never go in there, and the build refuses it.
+3. **Sign-in.** Under Authentication:
+   - URL Configuration: Site URL `https://games.bilalguvenc.com`, Redirect URL `https://games.bilalguvenc.com/**`.
+   - Sign In / Providers: turn on Google, GitHub or Discord. Each one wants a client ID and a secret from its own developer page, and there the callback address that Supabase shows you. The buttons appear on the site by themselves.
+   - Email needs your own mail server (SMTP), because the built-in one only writes to members of your Supabase team. Without one, turn email off.
+4. **GitHub.** Make a repository, push this folder to `main`. Under Settings, Pages: first set Source to *GitHub Actions*, then type the custom domain `games.bilalguvenc.com`. The other way round GitHub writes a CNAME commit in your name.
+5. **DNS.** Where the `lastpost` record is, add a CNAME `games` that points to `abilalguvenc.github.io`. When the certificate is there, turn on *Enforce HTTPS*.
+6. **Make yourself admin.** Sign in on the site, choose a username, then run this in the SQL editor:
+
+   ```sql
+   update app.profiles set is_admin = true where username = 'YOUR-USERNAME';
+   update app.games set owner = (select id from app.profiles where username = 'YOUR-USERNAME') where slug = 'last-post';
+   ```
+
+   Now there is a page `/admin/` for new games and reports.
+7. **Donations.** Add your links to `config.json`: `"donate": [{ "label": "Ko-fi", "url": "https://ko-fi.com/…" }]`. Until then the support page says that donations are not open yet.
+8. **Lobbies in Last Post.** `integrations/last-post.patch` adds "Open a lobby", joining from the list, and the achievements. Do this last, when the site is online. In the LastPost folder:
+
+   ```sh
+   git apply ../Games/integrations/last-post.patch
+   npm test
+   ```
+
+   The patch fits the LastPost folder of 24 December 2026, with the unfinished feedback form (F8) in it. Commit that work first. From then on the game on the website loads one file from games.bilalguvenc.com at the start, and sends the player's name and the lobby there when somebody opens or joins one. The file `play.html` on your own disk stays as it was.
+
+   Then commit and publish it the way you always do.
+
+## Add a game
+
+On the site: **Publish a game**, paste the address, add pictures. That is all, there is nothing to set up. Playtime, reviews and favourites work at once. A game from somebody else waits on `/admin/` until you publish it, and comes back there when its address changes.
+
+Lobbies, invites and achievements take a few lines, see `/developers/` on the site or `examples/starter/index.html`:
+
+```js
+const hub = await GamesSDK.init({ game: 'my-game', version: '1.0' });
+const room = await hub.host({ maxPlayers: 4 });
+room.on('player', p => p.send('hello ' + p.name));
+hub.unlock('first-win');
+```
+
+## What is where
+
+| Folder | |
+|---|---|
+| `site/` | the pages. `views.js` draws them, in the browser and in the build |
+| `site/sdk/` | the file that games load, and its types |
+| `supabase/migrations/` | tables and the whole API. After a change run `npm run setup` |
+| `catalog/` | the games that are there from the start |
+| `tools/` | build, dev server, the small Supabase for your computer |
+
+A change to the database after the first setup needs a new file in `supabase/migrations/`, and only that file goes into the SQL editor.
+
+## Good to know
+
+- A lobby disappears 100 seconds after its host was last heard.
+- About one pair of players in ten cannot connect directly, for example behind strict company networks. A TURN server fixes that and costs money. The SDK takes one with `iceServers`.
+- Achievements and playtime are for fun. Somebody who knows how can cheat with them.
+- A free Supabase project is paused after a week with hardly any visitors. You wake it up in the dashboard.
+- New games get a page for search engines with the daily build. GitHub stops that run after 60 days without a commit, one click under Actions starts it again.

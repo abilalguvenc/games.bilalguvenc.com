@@ -1,0 +1,863 @@
+-- Made by tools/setup-sql.mjs. Do not change it here: change supabase/migrations and catalog.
+
+begin;
+
+-- games.bilalguvenc.com: the whole database and API.
+--
+-- How it is built:
+--   * All tables live in the schema "app". Supabase does not expose that schema, so nobody can read or write a table over the internet.
+--   * The API is the set of functions in "public". Every one checks who is asking and gives back only what that person may see.
+--   * Lobbies work without an account. Everything about a person needs one.
+--
+-- Errors use the codes PT4xx. PostgREST turns them into the HTTP status with the same number and passes the message on.
+
+create schema if not exists app;
+revoke all on schema app from public;
+
+-- ------------------------------------------------------------------ tables
+
+create table app.games (
+  id           bigint generated always as identity primary key,
+  slug         text not null unique check (slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'),
+  owner        uuid references auth.users (id) on delete set null,
+  developer    text not null check (char_length(developer) between 1 and 40),
+  title        text not null check (char_length(title) between 2 and 60),
+  tagline      text not null default '' check (char_length(tagline) <= 160),
+  about        text not null default '' check (char_length(about) <= 8000),
+  url          text not null check (char_length(url) <= 300),
+  cover        text not null default '',
+  shots        text[] not null default '{}',
+  video        text not null default '',
+  tags         text[] not null default '{}',
+  min_players  int not null default 1 check (min_players >= 1),
+  max_players  int not null default 1 check (max_players between 1 and 64),
+  needs        text not null default '' check (char_length(needs) <= 120),
+  mic          boolean not null default false,
+  support_url  text not null default '',
+  source_url   text not null default '',
+  status       text not null default 'draft' check (status in ('draft', 'pending', 'published', 'hidden')),
+  note         text not null default '',
+  featured     int not null default 0,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  published_at timestamptz,
+  check (min_players <= max_players)
+);
+create index on app.games (owner);
+
+create table app.profiles (
+  id         uuid primary key references auth.users (id) on delete cascade,
+  username   text not null unique check (username ~ '^[a-z0-9_]{3,20}$'),
+  name       text not null check (char_length(name) between 1 and 24),
+  bio        text not null default '' check (char_length(bio) <= 300),
+  named      boolean not null default false,            -- false until the person has chosen a name
+  show_to    text not null default 'everyone' check (show_to in ('everyone', 'friends')),
+  is_admin   boolean not null default false,
+  is_banned  boolean not null default false,
+  created_at timestamptz not null default now(),
+  seen_at    timestamptz not null default now(),
+  play_game  bigint references app.games (id) on delete set null,
+  play_at    timestamptz
+);
+create index on app.profiles (play_game, play_at);
+
+create table app.library (
+  user_id     uuid not null references app.profiles (id) on delete cascade,
+  game_id     bigint not null references app.games (id) on delete cascade,
+  favourite   boolean not null default false,
+  seconds     int not null default 0,
+  last_played timestamptz,
+  primary key (user_id, game_id)
+);
+create index on app.library (game_id);
+
+create table app.achievements (
+  game_id bigint not null references app.games (id) on delete cascade,
+  key     text not null check (key ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+  name    text not null check (char_length(name) between 1 and 60),
+  about   text not null default '' check (char_length(about) <= 160),
+  secret  boolean not null default false,
+  sort    int not null default 0,
+  primary key (game_id, key)
+);
+
+create table app.unlocks (
+  user_id uuid not null references app.profiles (id) on delete cascade,
+  game_id bigint not null,
+  key     text not null,
+  at      timestamptz not null default now(),
+  primary key (user_id, game_id, key),
+  foreign key (game_id, key) references app.achievements (game_id, key) on delete cascade on update cascade
+);
+create index on app.unlocks (game_id, key);
+
+-- one row for two people. accepted_at is empty while it is only a request
+create table app.friends (
+  from_id     uuid not null references app.profiles (id) on delete cascade,
+  to_id       uuid not null references app.profiles (id) on delete cascade,
+  asked_at    timestamptz not null default now(),
+  accepted_at timestamptz,
+  primary key (from_id, to_id),
+  check (from_id <> to_id)
+);
+create unique index friends_pair on app.friends (least(from_id, to_id), greatest(from_id, to_id));
+create index on app.friends (to_id);
+
+create table app.blocks (
+  user_id uuid not null references app.profiles (id) on delete cascade,
+  target  uuid not null references app.profiles (id) on delete cascade,
+  primary key (user_id, target)
+);
+
+create table app.reviews (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null references app.profiles (id) on delete cascade,
+  game_id    bigint not null references app.games (id) on delete cascade,
+  up         boolean not null,
+  body       text not null default '' check (char_length(body) <= 2000),
+  seconds    int not null default 0,                    -- playtime when it was written
+  hidden     boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, game_id)
+);
+create index on app.reviews (game_id, created_at desc);
+
+create table app.review_votes (
+  user_id   uuid not null references app.profiles (id) on delete cascade,
+  review_id bigint not null references app.reviews (id) on delete cascade,
+  primary key (user_id, review_id)
+);
+create index on app.review_votes (review_id);
+
+create table app.reports (
+  id         bigint generated always as identity primary key,
+  by_id      uuid references app.profiles (id) on delete set null,
+  kind       text not null check (kind in ('game', 'review', 'player', 'lobby')),
+  target     text not null,
+  excerpt    text not null default '',                  -- what it said when it was reported
+  reason     text not null default '' check (char_length(reason) <= 500),
+  created_at timestamptz not null default now(),
+  done_at    timestamptz
+);
+
+create table app.lobbies (
+  id          uuid primary key default gen_random_uuid(),
+  code        text not null unique,
+  game_id     bigint not null references app.games (id) on delete cascade,
+  host        uuid references app.profiles (id) on delete cascade,   -- empty for a guest
+  host_name   text not null,
+  title       text not null default '' check (char_length(title) <= 60),
+  detail      text not null default '' check (char_length(detail) <= 60),
+  version     text not null default '' check (char_length(version) <= 40),
+  visibility  text not null default 'public' check (visibility in ('public', 'friends', 'private')),
+  state       text not null default 'waiting' check (state in ('waiting', 'playing')),
+  players     int not null default 1,
+  max_players int not null default 2 check (max_players between 2 and 64),
+  opened_by   text not null,
+  created_at  timestamptz not null default now(),
+  seen_at     timestamptz not null default now()
+);
+create index on app.lobbies (game_id, seen_at);
+create index on app.lobbies (opened_by);
+
+create table app.lobby_peers (
+  id        bigint generated always as identity primary key,
+  lobby_id  uuid not null references app.lobbies (id) on delete cascade,
+  ticket    uuid not null unique default gen_random_uuid(),   -- the secret that proves who is talking
+  is_host   boolean not null default false,
+  user_id   uuid references app.profiles (id) on delete cascade,
+  name      text not null,
+  joined_at timestamptz not null default now()
+);
+create index on app.lobby_peers (lobby_id);
+
+-- the post box of a lobby: what two browsers tell each other until they have a direct line
+create table app.lobby_signals (
+  id        bigint generated always as identity primary key,
+  lobby_id  uuid not null references app.lobbies (id) on delete cascade,
+  from_peer bigint not null,
+  to_peer   bigint not null references app.lobby_peers (id) on delete cascade,
+  kind      text not null check (kind in ('join', 'data', 'leave')),
+  data      text not null default '' check (char_length(data) <= 16000),
+  at        timestamptz not null default now()
+);
+create index on app.lobby_signals (to_peer, id);
+create index on app.lobby_signals (lobby_id);
+
+create table app.invites (
+  id       bigint generated always as identity primary key,
+  from_id  uuid not null references app.profiles (id) on delete cascade,
+  to_id    uuid not null references app.profiles (id) on delete cascade,
+  lobby_id uuid not null references app.lobbies (id) on delete cascade,
+  at       timestamptz not null default now(),
+  unique (from_id, to_id, lobby_id)
+);
+create index on app.invites (to_id);
+
+create table app.hits (
+  key    text not null,
+  bucket timestamptz not null,
+  n      int not null default 1,
+  primary key (key, bucket)
+);
+
+-- a second lock on the door: even if the schema were exposed one day, there is no policy that lets anybody in
+do $$ declare t record; begin
+  for t in select tablename from pg_tables where schemaname = 'app' loop
+    execute format('alter table app.%I enable row level security', t.tablename);
+  end loop;
+end $$;
+
+-- ------------------------------------------------------------------ helpers, not reachable from outside
+
+create function app.fail(p_status int, p_message text) returns void language plpgsql set search_path = '' as $$
+begin raise exception using errcode = 'PT' || p_status, message = p_message; end $$;
+
+-- who is asking: the account, or for guests a scrambled internet address. Only used to slow down floods
+create function app.who() returns text language plpgsql stable set search_path = '' as $$
+declare h json; ip text;
+begin
+  if auth.uid() is not null then return auth.uid()::text; end if;
+  h := nullif(current_setting('request.headers', true), '')::json;
+  ip := coalesce(h ->> 'cf-connecting-ip', trim(split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1)), '');
+  return 'ip:' || md5('games' || ip);
+end $$;
+
+create function app.slow(p_what text, p_max int, p_seconds int) returns void language plpgsql set search_path = '' as $$
+declare v int;
+begin
+  insert into app.hits as h (key, bucket) values (p_what || ' ' || app.who(), to_timestamp(floor(extract(epoch from now()) / p_seconds) * p_seconds))
+    on conflict (key, bucket) do update set n = h.n + 1 returning n into v;
+  if v > p_max then perform app.fail(429, 'That was a lot at once. Try again in a few minutes.'); end if;
+end $$;
+
+-- the person who is asking. Makes their profile the first time
+create function app.need_user() returns uuid language plpgsql set search_path = '' as $$
+declare u uuid := auth.uid(); banned boolean;
+begin
+  if u is null then perform app.fail(401, 'Sign in first.'); end if;
+  select is_banned into banned from app.profiles where id = u;
+  if not found then
+    insert into app.profiles (id, username, name) values (u, 'player_' || substr(replace(u::text, '-', ''), 1, 12), 'New player') on conflict (id) do nothing;
+  elsif banned then perform app.fail(403, 'This account is closed.');
+  end if;
+  return u;
+end $$;
+
+create function app.is_admin() returns boolean language sql stable set search_path = '' as $$
+  select coalesce((select is_admin and not is_banned from app.profiles where id = auth.uid()), false) $$;
+
+create function app.need_admin() returns void language plpgsql set search_path = '' as $$
+begin if not app.is_admin() then perform app.fail(403, 'Only for admins.'); end if; end $$;
+
+-- a name or title in one line, without control characters and without the invisible ones that turn text around
+create function app.line(p text, p_max int) returns text language sql immutable set search_path = '' as $$
+  select trim(left(trim(regexp_replace(coalesce(p, ''), '([[:cntrl:][:space:]]|[\x200b-\x200f]|[\x202a-\x202e]|[\x2066-\x2069])+', ' ', 'g')), p_max)) $$;
+
+create function app.new_code() returns text language plpgsql volatile set search_path = '' as $$
+declare abc constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; hex text; c text;
+begin
+  loop
+    hex := replace(gen_random_uuid()::text, '-', ''); c := '';
+    for i in 0..5 loop c := c || substr(abc, 1 + ('x' || substr(hex, i * 2 + 1, 2))::bit(8)::int % 31, 1); end loop;
+    exit when not exists (select 1 from app.lobbies where code = c);
+  end loop;
+  return c;
+end $$;
+
+create function app.are_friends(a uuid, b uuid) returns boolean language sql stable set search_path = '' as $$
+  select exists (select 1 from app.friends where accepted_at is not null and ((from_id = a and to_id = b) or (from_id = b and to_id = a))) $$;
+
+create function app.is_blocked(a uuid, b uuid) returns boolean language sql stable set search_path = '' as $$
+  select exists (select 1 from app.blocks where (user_id = a and target = b) or (user_id = b and target = a)) $$;
+
+-- a lobby lives as long as its host is heard. Browsers slow hidden tabs down to one call a minute
+create function app.alive(l app.lobbies) returns boolean language sql stable set search_path = '' as $$
+  select l.seen_at > now() - interval '100 seconds' $$;
+
+create function app.may_see_lobby(l app.lobbies, u uuid) returns boolean language sql stable set search_path = '' as $$
+  select app.alive(l) and (l.host = u or (l.visibility = 'public' and (u is null or l.host is null or not app.is_blocked(u, l.host))) or (l.visibility = 'friends' and app.are_friends(l.host, u))) $$;
+
+create function app.may_see_game(g app.games, u uuid) returns boolean language sql stable set search_path = '' as $$
+  select g.status = 'published' or (u is not null and (coalesce(g.owner = u, false) or app.is_admin())) $$;
+
+create function app.game_card(g app.games) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'slug', g.slug, 'title', g.title, 'tagline', g.tagline, 'developer', g.developer, 'cover', g.cover, 'shots', to_jsonb(g.shots[1:4]), 'tags', to_jsonb(g.tags),
+    'min_players', g.min_players, 'max_players', g.max_players, 'published_at', g.published_at, 'featured', g.featured, 'status', g.status,
+    'up', (select count(*) from app.reviews r where r.game_id = g.id and r.up and not r.hidden),
+    'down', (select count(*) from app.reviews r where r.game_id = g.id and not r.up and not r.hidden),
+    'playing', (select count(*) from app.profiles p where p.play_game = g.id and p.play_at > now() - interval '75 seconds'),
+    'lobbies', (select count(*) from app.lobbies l where l.game_id = g.id and l.visibility = 'public' and app.alive(l) and l.players < l.max_players)) $$;
+
+create function app.lobby_card(l app.lobbies) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'code', l.code, 'title', l.title, 'detail', l.detail, 'version', l.version, 'visibility', l.visibility, 'state', l.state,
+    'players', l.players, 'max_players', l.max_players, 'created_at', l.created_at,
+    'host', jsonb_build_object('name', l.host_name, 'username', (select p.username from app.profiles p where p.id = l.host)),
+    'friend', app.are_friends(l.host, auth.uid()), 'mine', coalesce(l.host = auth.uid(), false),
+    'game', (select jsonb_build_object('slug', g.slug, 'title', g.title, 'cover', g.cover) from app.games g where g.id = l.game_id)) $$;
+
+-- p_near: friends and the person themself also see what they are doing right now
+create function app.person(p app.profiles, p_near boolean) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object('username', p.username, 'name', p.name) || case when not p_near then '{}'::jsonb else jsonb_build_object(
+    'online', p.seen_at > now() - interval '100 seconds', 'seen_at', p.seen_at,
+    'playing', (select jsonb_build_object('slug', g.slug, 'title', g.title) from app.games g where g.id = p.play_game and p.play_at > now() - interval '75 seconds' and g.status = 'published'),
+    'lobby', (select jsonb_build_object('code', l.code, 'players', l.players, 'max_players', l.max_players, 'game', (select jsonb_build_object('slug', g.slug, 'title', g.title) from app.games g where g.id = l.game_id))
+              from app.lobbies l where l.host = p.id and l.visibility <> 'private' and app.alive(l) and l.players < l.max_players order by l.created_at desc limit 1)) end $$;
+
+create function app.inbox(u uuid) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'requests', (select count(*) from app.friends f where f.to_id = u and f.accepted_at is null),
+    'invites', coalesce((select jsonb_agg(jsonb_build_object('id', i.id, 'at', i.at, 'from', jsonb_build_object('username', p.username, 'name', p.name), 'lobby', app.lobby_card(l)) order by i.at desc)
+      from app.invites i join app.lobbies l on l.id = i.lobby_id join app.profiles p on p.id = i.from_id
+      where i.to_id = u and i.at > now() - interval '30 minutes' and app.alive(l)), '[]'::jsonb)) $$;
+
+-- throws away what is over. Runs with every new lobby and, where pg_cron exists, every ten minutes
+create function app.tidy() returns void language plpgsql set search_path = '' as $$
+begin
+  delete from app.lobbies where seen_at < now() - interval '5 minutes';
+  delete from app.hits where bucket < now() - interval '1 day';
+end $$;
+
+-- ------------------------------------------------------------------ the store
+
+create function public.games_list() returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(app.game_card(g) order by g.featured desc, g.published_at desc), '[]'::jsonb) from app.games g where g.status = 'published' $$;
+
+create function public.game_get(p_slug text) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare g app.games; u uuid := auth.uid(); people numeric;
+begin
+  select * into g from app.games where slug = p_slug;
+  if not found or not app.may_see_game(g, u) then perform app.fail(404, 'There is no game here.'); end if;
+  select count(*) into people from app.library l where l.game_id = g.id and l.last_played is not null;
+  return app.game_card(g) || jsonb_build_object(
+    'about', g.about, 'url', g.url, 'shots', to_jsonb(g.shots), 'video', g.video, 'needs', g.needs, 'mic', g.mic, 'support_url', g.support_url, 'source_url', g.source_url, 'updated_at', g.updated_at,
+    'mine', coalesce(g.owner = u, false),
+    'achievements', coalesce((select jsonb_agg(jsonb_build_object('key', a.key, 'secret', a.secret, 'at', x.at,
+        'name', case when a.secret and x.at is null then 'Hidden achievement' else a.name end,
+        'about', case when a.secret and x.at is null then 'Keep playing to find out.' else a.about end,
+        'share', case when people > 0 then least(100, round(100 * (select count(*) from app.unlocks k where k.game_id = a.game_id and k.key = a.key) / people, 1)) else 0 end) order by a.sort, a.key)
+      from app.achievements a left join app.unlocks x on x.game_id = a.game_id and x.key = a.key and x.user_id = u where a.game_id = g.id), '[]'::jsonb),
+    'me', case when u is null then null else (select jsonb_build_object('favourite', coalesce(l.favourite, false), 'seconds', coalesce(l.seconds, 0),
+        'review', (select jsonb_build_object('up', r.up, 'body', r.body, 'hidden', r.hidden) from app.reviews r where r.user_id = u and r.game_id = g.id))
+      from (select 1) one left join app.library l on l.user_id = u and l.game_id = g.id) end);
+end $$;
+
+create function public.reviews_list(p_slug text, p_sort text default 'helpful', p_skip int default 0) returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(x.j), '[]'::jsonb) from (
+    select jsonb_build_object('id', r.id, 'by', jsonb_build_object('username', p.username, 'name', p.name), 'up', r.up, 'body', r.body, 'seconds', r.seconds, 'at', r.created_at, 'edited', r.updated_at > r.created_at + interval '1 minute',
+      'helpful', v.n, 'voted', exists (select 1 from app.review_votes w where w.review_id = r.id and w.user_id = auth.uid()), 'mine', coalesce(r.user_id = auth.uid(), false)) as j
+    from app.reviews r join app.games g on g.id = r.game_id join app.profiles p on p.id = r.user_id cross join lateral (select count(*) as n from app.review_votes w where w.review_id = r.id) v
+    where g.slug = p_slug and g.status = 'published' and not r.hidden and not p.is_banned
+    order by case when p_sort = 'helpful' then v.n end desc nulls last, r.created_at desc
+    limit 20 offset greatest(0, p_skip)) x $$;
+
+-- ------------------------------------------------------------------ lobbies: work with and without an account
+
+create function public.lobby_list(p_game text default null) returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(app.lobby_card(x.l)), '[]'::jsonb) from (
+    select l from app.lobbies l join app.games g on g.id = l.game_id
+    where g.status = 'published' and (p_game is null or g.slug = p_game) and app.may_see_lobby(l, auth.uid())
+    order by app.are_friends(l.host, auth.uid()) desc, l.players < l.max_players desc, l.state = 'waiting' desc, l.created_at desc limit 100) x $$;
+
+create function public.lobby_find(p_code text) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare l app.lobbies;
+begin
+  select * into l from app.lobbies where code = upper(trim(p_code));
+  if not found or not app.alive(l) or (l.host is not null and auth.uid() is not null and app.is_blocked(l.host, auth.uid())) then perform app.fail(404, 'This lobby is closed.'); end if;
+  return app.lobby_card(l);
+end $$;
+
+-- gives back the ticket of the host. Keep it secret: whoever has it runs the lobby
+create function public.lobby_open(p_game text, p_name text default '', p_title text default '', p_max int default 2, p_visibility text default 'public', p_version text default '', p_detail text default '', p_state text default 'waiting')
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := auth.uid(); caller text := app.who(); g app.games; l app.lobbies; nm text; peer app.lobby_peers;
+begin
+  select * into g from app.games where slug = p_game and status <> 'hidden';
+  if not found then perform app.fail(404, 'There is no game with this name.'); end if;
+  if p_visibility is null or p_visibility not in ('public', 'friends', 'private') then perform app.fail(400, 'The visibility is public, friends or private.'); end if;
+  perform app.slow('lobby_open', 30, 600); perform app.tidy();
+  if u is not null then
+    u := app.need_user(); select name into nm from app.profiles where id = u;
+    delete from app.lobbies where host = u and game_id = g.id;   -- one lobby per person and game
+  else
+    nm := coalesce(nullif(app.line(p_name, 24), ''), 'Guest');
+    if p_visibility = 'friends' then perform app.fail(401, 'Sign in to open a lobby for friends.'); end if;
+    if (select count(*) from app.lobbies x where x.host is null and app.alive(x)) >= 500 then perform app.fail(429, 'There are too many guest lobbies right now. Sign in to open one.'); end if;
+  end if;
+  if (select count(*) from app.lobbies x where x.opened_by = caller and app.alive(x)) >= 6 then perform app.fail(429, 'You have too many open lobbies.'); end if;
+  insert into app.lobbies (code, game_id, host, host_name, title, detail, version, visibility, state, max_players, opened_by)
+    values (app.new_code(), g.id, u, nm, app.line(p_title, 60), app.line(p_detail, 60), app.line(p_version, 40), p_visibility, case when p_state = 'playing' then 'playing' else 'waiting' end, least(64, greatest(2, coalesce(p_max, 2))), caller) returning * into l;
+  insert into app.lobby_peers (lobby_id, is_host, user_id, name) values (l.id, true, u, nm) returning * into peer;
+  return jsonb_build_object('ticket', peer.ticket, 'peer', peer.id, 'lobby', app.lobby_card(l));
+end $$;
+
+create function public.lobby_update(p_ticket uuid, p_players int default null, p_max int default null, p_state text default null, p_title text default null, p_detail text default null, p_visibility text default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare l app.lobbies;
+begin
+  if p_visibility is not null and p_visibility not in ('public', 'friends', 'private') then perform app.fail(400, 'The visibility is public, friends or private.'); end if;
+  update app.lobbies x set seen_at = now(), players = least(64, greatest(1, coalesce(p_players, x.players))), max_players = least(64, greatest(2, coalesce(p_max, x.max_players))), state = case when p_state in ('waiting', 'playing') then p_state else x.state end,
+      title = case when p_title is null then x.title else app.line(p_title, 60) end, detail = case when p_detail is null then x.detail else app.line(p_detail, 60) end,
+      visibility = case when p_visibility is null or (p_visibility = 'friends' and x.host is null) then x.visibility else p_visibility end
+    from app.lobby_peers p where p.ticket = p_ticket and p.is_host and x.id = p.lobby_id returning x.* into l;
+  if not found then perform app.fail(410, 'This lobby is closed.'); end if;
+  return app.lobby_card(l);
+end $$;
+
+create function public.lobby_join(p_code text, p_name text default '') returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := auth.uid(); l app.lobbies; nm text; peer app.lobby_peers; host_peer bigint;
+begin
+  perform app.slow('lobby_join', 60, 600);
+  select * into l from app.lobbies where code = upper(trim(p_code)) for update;
+  if not found or not app.alive(l) then perform app.fail(404, 'This lobby is closed.'); end if;
+  if u is not null then u := app.need_user(); select name into nm from app.profiles where id = u; else nm := coalesce(nullif(app.line(p_name, 24), ''), 'Guest'); end if;
+  if u is not null and l.host is not null and app.is_blocked(l.host, u) then perform app.fail(404, 'This lobby is closed.'); end if;
+  if l.players >= l.max_players then perform app.fail(409, 'This lobby is full.'); end if;
+  if (select count(*) from app.lobby_peers p where p.lobby_id = l.id and not p.is_host and p.joined_at > now() - interval '1 minute') >= 20 then perform app.fail(429, 'Too many people are joining at once. Try again in a minute.'); end if;
+  select id into host_peer from app.lobby_peers where lobby_id = l.id and is_host;
+  insert into app.lobby_peers (lobby_id, user_id, name) values (l.id, u, nm) returning * into peer;
+  insert into app.lobby_signals (lobby_id, from_peer, to_peer, kind, data) values (l.id, peer.id, host_peer, 'join', jsonb_build_object('name', nm, 'username', (select username from app.profiles where id = u))::text);
+  if u is not null then delete from app.invites where lobby_id = l.id and to_id = u; end if;
+  return jsonb_build_object('ticket', peer.ticket, 'peer', peer.id, 'host', host_peer, 'lobby', app.lobby_card(l));
+end $$;
+
+-- guests write to the host, the host writes to one guest
+create function public.lobby_send(p_ticket uuid, p_data text, p_to bigint default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare p app.lobby_peers; target bigint;
+begin
+  select * into p from app.lobby_peers where ticket = p_ticket;
+  if not found then perform app.fail(410, 'This lobby is closed.'); end if;
+  if char_length(p_data) > 16000 then perform app.fail(413, 'This message is too long. The limit is 16000 characters.'); end if;
+  select id into target from app.lobby_peers where lobby_id = p.lobby_id and is_host = not p.is_host and (not p.is_host or id = p_to);
+  if target is null then perform app.fail(404, 'This player has left.'); end if;
+  if (select count(*) from app.lobby_signals where to_peer = target) >= 200 then perform app.fail(429, 'The other side does not pick up its messages.'); end if;
+  insert into app.lobby_signals (lobby_id, from_peer, to_peer, kind, data) values (p.lobby_id, p.id, target, 'data', coalesce(p_data, ''));
+  return '{"ok": true}'::jsonb;
+end $$;
+
+-- gives what came in after message number p_after, and tells the server that you are still there
+create function public.lobby_poll(p_ticket uuid, p_after bigint default 0) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare p app.lobby_peers; l app.lobbies;
+begin
+  select * into p from app.lobby_peers where ticket = p_ticket;
+  if found then select * into l from app.lobbies where id = p.lobby_id; end if;
+  if l.id is null or (not p.is_host and not app.alive(l)) then perform app.fail(410, 'This lobby is closed.'); end if;
+  if p.is_host and l.seen_at < now() - interval '10 seconds' then update app.lobbies set seen_at = now() where id = l.id; end if;
+  if p_after > 0 then delete from app.lobby_signals where to_peer = p.id and id <= p_after; end if;
+  return jsonb_build_object('players', l.players, 'max_players', l.max_players, 'messages', coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'from', s.from_peer, 'kind', s.kind, 'data', s.data) order by s.id)
+    from (select * from app.lobby_signals where to_peer = p.id and id > p_after order by id limit 50) s), '[]'::jsonb));
+end $$;
+
+create function public.lobby_leave(p_ticket uuid) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare p app.lobby_peers;
+begin
+  select * into p from app.lobby_peers where ticket = p_ticket;
+  if found and p.is_host then delete from app.lobbies where id = p.lobby_id;
+  elsif found then
+    insert into app.lobby_signals (lobby_id, from_peer, to_peer, kind) select p.lobby_id, p.id, h.id, 'leave' from app.lobby_peers h where h.lobby_id = p.lobby_id and h.is_host;
+    delete from app.lobby_peers where id = p.id;
+  end if;
+  return '{"ok": true}'::jsonb;
+end $$;
+
+-- ------------------------------------------------------------------ me
+
+create function public.me() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin
+  update app.profiles set seen_at = now() where id = u;
+  return (select jsonb_build_object('username', p.username, 'name', p.name, 'bio', p.bio, 'named', p.named, 'show_to', p.show_to, 'admin', p.is_admin, 'inbox', app.inbox(u)) from app.profiles p where p.id = u);
+end $$;
+
+create function public.me_update(p_name text, p_username text, p_bio text default '', p_show_to text default 'everyone') returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); nm text := app.line(p_name, 24); un text := lower(trim(coalesce(p_username, '')));
+begin
+  if nm = '' then perform app.fail(400, 'Type a name.'); end if;
+  if un !~ '^[a-z0-9_]{3,20}$' then perform app.fail(400, 'The username needs 3 to 20 letters, digits or _.'); end if;
+  if exists (select 1 from app.profiles where username = un and id <> u) then perform app.fail(409, 'Somebody already has this username.'); end if;
+  update app.profiles set name = nm, username = un, bio = left(trim(coalesce(p_bio, '')), 300), show_to = case when p_show_to = 'friends' then 'friends' else 'everyone' end, named = true where id = u;
+  return public.me();
+exception when unique_violation then perform app.fail(409, 'Somebody already has this username.'); return null;
+end $$;
+
+-- the heartbeat of a signed-in page, about every 30 seconds. With a game it also counts the playtime: the time since the last beat, so nobody can send hours at once
+create function public.beat(p_game text default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); p app.profiles; g app.games; add int := 0; goes_on boolean;
+begin
+  select * into p from app.profiles where id = u for update;
+  update app.profiles set seen_at = now() where id = u;
+  if p_game is not null then
+    select * into g from app.games where slug = p_game;
+    if found and app.may_see_game(g, u) then
+      goes_on := coalesce(p.play_game = g.id and p.play_at > now() - interval '75 seconds', false);
+      if goes_on then add := floor(extract(epoch from now() - p.play_at)); end if;
+      insert into app.library as l (user_id, game_id, seconds, last_played) values (u, g.id, add, now())
+        on conflict (user_id, game_id) do update set seconds = l.seconds + excluded.seconds, last_played = now();
+      update app.profiles set play_game = g.id, play_at = case when goes_on then p.play_at + make_interval(secs => add) else now() end where id = u;
+    end if;
+  end if;
+  return app.inbox(u);
+end $$;
+
+create function public.library() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin
+  return coalesce((select jsonb_agg(app.game_card(g) || jsonb_build_object('favourite', l.favourite, 'seconds', l.seconds, 'last_played', l.last_played,
+      'achievements', (select count(*) from app.achievements a where a.game_id = g.id), 'unlocked', (select count(*) from app.unlocks k where k.game_id = g.id and k.user_id = u)) order by l.favourite desc, l.last_played desc nulls last)
+    from app.library l join app.games g on g.id = l.game_id where l.user_id = u and app.may_see_game(g, u)), '[]'::jsonb);
+end $$;
+
+create function public.favourite_set(p_slug text, p_on boolean) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); g bigint;
+begin
+  select id into g from app.games where slug = p_slug and status = 'published';
+  if g is null then perform app.fail(404, 'There is no game here.'); end if;
+  insert into app.library (user_id, game_id, favourite) values (u, g, coalesce(p_on, false)) on conflict (user_id, game_id) do update set favourite = excluded.favourite;
+  delete from app.library where user_id = u and game_id = g and not favourite and last_played is null;
+  return jsonb_build_object('favourite', coalesce(p_on, false));
+end $$;
+
+create function public.achievement_unlock(p_game text, p_key text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); a app.achievements; fresh boolean;
+begin
+  select x.* into a from app.achievements x join app.games g on g.id = x.game_id where g.slug = p_game and x.key = p_key and app.may_see_game(g, u);
+  if not found then perform app.fail(404, 'This game has no achievement with the key ' || coalesce(p_key, '') || '.'); end if;
+  insert into app.unlocks (user_id, game_id, key) values (u, a.game_id, a.key) on conflict do nothing; fresh := found;
+  return jsonb_build_object('key', a.key, 'name', a.name, 'about', a.about, 'new', fresh);
+end $$;
+
+create function public.account_delete() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin
+  update app.games set status = 'hidden', note = 'The account of the owner was deleted.' where owner = u;
+  delete from auth.users where id = u;   -- everything else hangs on this row and goes with it
+  return '{"ok": true}'::jsonb;
+end $$;
+
+-- ------------------------------------------------------------------ friends
+
+create function public.friends_list() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin
+  return jsonb_build_object(
+    'friends', coalesce((select jsonb_agg(app.person(p, true) order by p.seen_at > now() - interval '100 seconds' desc, lower(p.name)) from app.friends f join app.profiles p on p.id = case when f.from_id = u then f.to_id else f.from_id end where f.accepted_at is not null and u in (f.from_id, f.to_id)), '[]'::jsonb),
+    'incoming', coalesce((select jsonb_agg(app.person(p, false) order by f.asked_at desc) from app.friends f join app.profiles p on p.id = f.from_id where f.accepted_at is null and f.to_id = u), '[]'::jsonb),
+    'outgoing', coalesce((select jsonb_agg(app.person(p, false) order by f.asked_at desc) from app.friends f join app.profiles p on p.id = f.to_id where f.accepted_at is null and f.from_id = u), '[]'::jsonb),
+    'blocked', coalesce((select jsonb_agg(app.person(p, false) order by p.username) from app.blocks b join app.profiles p on p.id = b.target where b.user_id = u), '[]'::jsonb));
+end $$;
+
+create function public.friend_request(p_username text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); t uuid; f app.friends;
+begin
+  perform app.slow('friend_request', 30, 3600);
+  select id into t from app.profiles where username = lower(trim(leading '@' from trim(p_username))) and not is_banned;
+  if t is null or app.is_blocked(u, t) then perform app.fail(404, 'Nobody has this username.'); end if;
+  if t = u then perform app.fail(400, 'That is you.'); end if;
+  select * into f from app.friends where (from_id = u and to_id = t) or (from_id = t and to_id = u);
+  if found and f.accepted_at is not null then return '{"state": "friends"}'::jsonb; end if;
+  if found and f.to_id = u then update app.friends set accepted_at = now() where from_id = t and to_id = u; return '{"state": "friends"}'::jsonb; end if;
+  insert into app.friends (from_id, to_id) values (u, t) on conflict do nothing;
+  return '{"state": "sent"}'::jsonb;
+end $$;
+
+create function public.friend_answer(p_username text, p_yes boolean) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); t uuid;
+begin
+  select id into t from app.profiles where username = lower(p_username);
+  if p_yes then update app.friends set accepted_at = now() where from_id = t and to_id = u and accepted_at is null; else delete from app.friends where from_id = t and to_id = u and accepted_at is null; end if;
+  return public.friends_list();
+end $$;
+
+-- ends a friendship, or takes a request back
+create function public.friend_remove(p_username text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); t uuid;
+begin
+  select id into t from app.profiles where username = lower(p_username);
+  delete from app.friends where (from_id = u and to_id = t) or (from_id = t and to_id = u);
+  delete from app.invites where (from_id = u and to_id = t) or (from_id = t and to_id = u);
+  return public.friends_list();
+end $$;
+
+create function public.friend_block(p_username text, p_on boolean) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); t uuid;
+begin
+  select id into t from app.profiles where username = lower(p_username) and id <> u;
+  if t is null then perform app.fail(404, 'Nobody has this username.'); end if;
+  if p_on then perform public.friend_remove(p_username); insert into app.blocks (user_id, target) values (u, t) on conflict do nothing; else delete from app.blocks where user_id = u and target = t; end if;
+  return public.friends_list();
+end $$;
+
+create function public.invite_send(p_username text, p_code text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); t uuid; l app.lobbies;
+begin
+  perform app.slow('invite_send', 60, 600);
+  select id into t from app.profiles where username = lower(p_username);
+  if t is null or not app.are_friends(u, t) then perform app.fail(403, 'You can only invite friends.'); end if;
+  select * into l from app.lobbies where code = upper(trim(p_code));
+  if not found or not app.alive(l) then perform app.fail(404, 'This lobby is closed.'); end if;
+  insert into app.invites (from_id, to_id, lobby_id) values (u, t, l.id) on conflict (from_id, to_id, lobby_id) do update set at = now();
+  return '{"ok": true}'::jsonb;
+end $$;
+
+create function public.invite_clear(p_id bigint) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin delete from app.invites where id = p_id and to_id = u; return app.inbox(u); end $$;
+
+create function public.profile_get(p_username text) returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare u uuid := auth.uid(); p app.profiles; f app.friends; is_near boolean; shown boolean;
+begin
+  select * into p from app.profiles where username = lower(trim(p_username)) and not is_banned;
+  if not found or (u is not null and exists (select 1 from app.blocks where user_id = p.id and target = u)) then perform app.fail(404, 'Nobody has this username.'); end if;
+  if u is not null then select * into f from app.friends where (from_id = u and to_id = p.id) or (from_id = p.id and to_id = u); end if;
+  is_near := coalesce(p.id = u, false) or f.accepted_at is not null; shown := is_near or p.show_to = 'everyone';
+  return app.person(p, is_near) || jsonb_build_object('bio', p.bio, 'since', p.created_at, 'open', shown,
+    'state', case when p.id = u then 'me' when f.accepted_at is not null then 'friends' when f.from_id = u then 'sent' when f.to_id = u then 'asked' else 'none' end,
+    'blocked', u is not null and exists (select 1 from app.blocks where user_id = u and target = p.id),
+    'games', case when not shown then '[]'::jsonb else coalesce((select jsonb_agg(jsonb_build_object('slug', g.slug, 'title', g.title, 'cover', g.cover, 'favourite', l.favourite, 'seconds', l.seconds, 'last_played', l.last_played,
+        'achievements', (select count(*) from app.achievements a where a.game_id = g.id), 'unlocked', (select count(*) from app.unlocks k where k.game_id = g.id and k.user_id = p.id)) order by l.seconds desc)
+      from app.library l join app.games g on g.id = l.game_id where l.user_id = p.id and g.status = 'published'), '[]'::jsonb) end,
+    'unlocks', case when not shown then '[]'::jsonb else coalesce((select jsonb_agg(x.j) from (select jsonb_build_object('name', a.name, 'about', a.about, 'at', k.at, 'game', jsonb_build_object('slug', g.slug, 'title', g.title)) as j
+      from app.unlocks k join app.achievements a on a.game_id = k.game_id and a.key = k.key join app.games g on g.id = k.game_id where k.user_id = p.id and g.status = 'published' order by k.at desc limit 12) x), '[]'::jsonb) end);
+end $$;
+
+-- ------------------------------------------------------------------ reviews and reports
+
+create function public.review_save(p_slug text, p_up boolean, p_body text default '') returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); g app.games; played int;
+begin
+  perform app.slow('review_save', 20, 3600);
+  select * into g from app.games where slug = p_slug and status = 'published';
+  if not found then perform app.fail(404, 'There is no game here.'); end if;
+  if p_up is null then perform app.fail(400, 'Say whether you recommend the game.'); end if;
+  if g.owner = u then perform app.fail(403, 'You cannot review your own game.'); end if;
+  select seconds into played from app.library where user_id = u and game_id = g.id;
+  if coalesce(played, 0) < 300 then perform app.fail(403, 'Play the game for five minutes first, then write your review.'); end if;
+  insert into app.reviews (user_id, game_id, up, body, seconds) values (u, g.id, p_up, left(trim(coalesce(p_body, '')), 2000), played)
+    on conflict (user_id, game_id) do update set up = excluded.up, body = excluded.body, seconds = excluded.seconds, updated_at = now();
+  return '{"ok": true}'::jsonb;
+end $$;
+
+create function public.review_delete(p_slug text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin delete from app.reviews r using app.games g where g.id = r.game_id and g.slug = p_slug and r.user_id = u and not r.hidden; return '{"ok": true}'::jsonb; end $$;
+
+create function public.review_helpful(p_id bigint, p_on boolean) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); r app.reviews;
+begin
+  select * into r from app.reviews where id = p_id and not hidden;
+  if not found then perform app.fail(404, 'This review is gone.'); end if;
+  if r.user_id = u then perform app.fail(403, 'This is your own review.'); end if;
+  if p_on then insert into app.review_votes (user_id, review_id) values (u, p_id) on conflict do nothing; else delete from app.review_votes where user_id = u and review_id = p_id; end if;
+  return jsonb_build_object('helpful', (select count(*) from app.review_votes where review_id = p_id), 'voted', coalesce(p_on, false));
+end $$;
+
+create function public.report(p_kind text, p_target text, p_reason text default '') returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user(); says text;
+begin
+  perform app.slow('report', 20, 3600);
+  says := case p_kind
+    when 'game' then (select g.title || ': ' || g.tagline from app.games g where g.slug = p_target and g.status = 'published')
+    when 'review' then (select p.username || ' on ' || g.title || ': ' || r.body from app.reviews r join app.profiles p on p.id = r.user_id join app.games g on g.id = r.game_id where r.id::text = p_target)
+    when 'player' then (select p.username || ' (' || p.name || '): ' || p.bio from app.profiles p where p.username = p_target)
+    when 'lobby' then (select l.host_name || ': ' || l.title || ' ' || l.detail from app.lobbies l where l.code = p_target) end;
+  if says is null then perform app.fail(404, 'It is already gone.'); end if;
+  insert into app.reports (by_id, kind, target, excerpt, reason) values (u, p_kind, p_target, left(says, 2200), left(trim(coalesce(p_reason, '')), 500));
+  return '{"ok": true}'::jsonb;
+end $$;
+
+-- ------------------------------------------------------------------ for people who make games
+
+create function app.game_full(g app.games) returns jsonb language sql stable set search_path = '' as $$
+  select to_jsonb(g) - 'id' - 'owner' || jsonb_build_object('achievements', coalesce((select jsonb_agg(jsonb_build_object('key', a.key, 'name', a.name, 'about', a.about, 'secret', a.secret) order by a.sort, a.key) from app.achievements a where a.game_id = g.id), '[]'::jsonb)) $$;
+
+create function public.my_games() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin return coalesce((select jsonb_agg(app.game_full(g) || jsonb_build_object('card', app.game_card(g)) order by g.created_at desc) from app.games g where g.owner = u), '[]'::jsonb); end $$;
+
+-- p_slug empty: a new game. p_submit: send it to the review. Without it the game stays a draft that only its owner sees
+create function public.game_save(p_slug text, p_data jsonb, p_submit boolean default false) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  u uuid := app.need_user(); boss boolean := app.is_admin(); g app.games; old app.games; a jsonb; n int := 0; keys text[] := '{}'; s text; pic text;
+  img constant text := '^([0-9a-f]{8}-[0-9a-f-]{27}/[a-z0-9-]{1,60}\.(webp|jpg|png)|/img/[a-z0-9/_-]{1,100}\.(webp|jpg|png))$';
+  link constant text := '^https://[^[:space:]<>"'']+$';
+begin
+  perform app.slow('game_save', 120, 3600);
+  if coalesce(p_slug, '') <> '' then
+    select * into old from app.games where slug = p_slug and (owner = u or boss) for update;
+    if not found then perform app.fail(404, 'You have no game with this address.'); end if;
+    if old.status = 'hidden' and not boss then perform app.fail(403, 'This game was taken down. ' || old.note); end if;
+    g := old;
+  else
+    if (select count(*) from app.games where owner = u) >= 20 then perform app.fail(403, 'One account can have 20 games.'); end if;
+    s := trim(both '-' from left(regexp_replace(lower(translate(app.line(p_data ->> 'title', 60), 'çğıöşüÇĞİÖŞÜáàâäãéèêëíìîïóòôõúùûñß', 'cgiosucgiosuaaaaaeeeeiiiioooouuuns')), '[^a-z0-9]+', '-', 'g'), 32));
+    if char_length(s) < 3 then s := trim(both '-' from 'game-' || s); end if;
+    while exists (select 1 from app.games where slug = s) loop n := n + 1; s := trim(both '-' from left(regexp_replace(s, '-[0-9]+$', ''), 34)) || '-' || (n + 1); end loop;
+    g.slug := s; g.owner := u; g.status := 'draft';
+  end if;
+
+  g.title := app.line(p_data ->> 'title', 60); g.tagline := app.line(p_data ->> 'tagline', 160); g.about := left(trim(coalesce(p_data ->> 'about', '')), 8000); g.needs := app.line(p_data ->> 'needs', 120);
+  g.developer := coalesce(nullif(app.line(p_data ->> 'developer', 40), ''), (select name from app.profiles where id = u));
+  g.url := trim(coalesce(p_data ->> 'url', '')); g.support_url := trim(coalesce(p_data ->> 'support_url', '')); g.source_url := trim(coalesce(p_data ->> 'source_url', ''));
+  g.video := trim(coalesce(p_data ->> 'video', '')); g.cover := trim(coalesce(p_data ->> 'cover', '')); g.mic := coalesce((p_data ->> 'mic')::boolean, false);
+  g.min_players := least(64, greatest(1, coalesce((p_data ->> 'min_players')::int, 1))); g.max_players := least(64, greatest(g.min_players, coalesce((p_data ->> 'max_players')::int, 1)));
+  g.shots := coalesce((select array_agg(x) from (select jsonb_array_elements_text(coalesce(p_data -> 'shots', '[]')) as x limit 10) q), '{}');
+  g.tags := coalesce((select array_agg(distinct lower(app.line(x, 20))) from (select jsonb_array_elements_text(coalesce(p_data -> 'tags', '[]')) as x limit 8) q where app.line(x, 20) <> ''), '{}');
+
+  if char_length(g.title) < 2 then perform app.fail(400, 'The game needs a title.'); end if;
+  if greatest(char_length(g.url), char_length(g.support_url), char_length(g.source_url)) > 300 then perform app.fail(400, 'A link can have 300 characters.'); end if;
+  if g.url !~ link and g.url !~ '^http://localhost(:[0-9]+)?(/[^[:space:]<>"'']*)?$' then perform app.fail(400, 'The address of the game has to start with https://.'); end if;
+  if g.url ~* '^https://games\.bilalguvenc\.com' then perform app.fail(400, 'The game needs its own address, not one on this site.'); end if;
+  if (g.support_url <> '' and g.support_url !~ link) or (g.source_url <> '' and g.source_url !~ link) then perform app.fail(400, 'Links have to start with https://.'); end if;
+  if g.video <> '' and g.video !~ '^[A-Za-z0-9_-]{11}$' and not (boss and g.video ~ '^/img/[a-z0-9/_-]+\.mp4$') then perform app.fail(400, 'The trailer has to be a YouTube video.'); end if;
+  foreach pic in array g.shots || case when g.cover = '' then '{}'::text[] else array[g.cover] end loop
+    if pic !~ img or (not boss and split_part(pic, '/', 1) <> u::text and not coalesce(pic = old.cover or pic = any (old.shots), false)) then perform app.fail(400, 'One of the pictures was not uploaded here.'); end if;
+  end loop;
+
+  if p_submit then
+    if g.url !~ link then perform app.fail(400, 'A game on localhost can only be a draft. Put it online first.'); end if;
+    if g.cover = '' or g.tagline = '' or char_length(g.about) < 40 then perform app.fail(400, 'Before others can see it, the game needs a cover picture, one line that sums it up and a description.'); end if;
+    if boss then g.status := 'published'; elsif g.status = 'draft' then g.status := 'pending'; end if;
+  end if;
+  -- the address and the microphone are what a player trusts us with, so a change of those is looked at again
+  if old.status = 'published' and not boss and (g.url <> old.url or (g.mic and not old.mic)) then g.status := 'pending'; end if;
+  if g.status <> 'draft' and g.url !~ link then perform app.fail(400, 'A game on localhost can only be a draft. Put it online first.'); end if;
+
+  if old.id is null then
+    insert into app.games (slug, owner, developer, title, url, status) values (g.slug, g.owner, g.developer, g.title, g.url, g.status) returning id into g.id;
+  end if;
+  update app.games set developer = g.developer, title = g.title, tagline = g.tagline, about = g.about, url = g.url, cover = g.cover, shots = g.shots, video = g.video, tags = g.tags, min_players = g.min_players, max_players = g.max_players,
+    needs = g.needs, mic = g.mic, support_url = g.support_url, source_url = g.source_url, status = g.status, updated_at = now(), published_at = case when g.status = 'published' then coalesce(old.published_at, now()) else old.published_at end where id = g.id returning * into g;
+
+  n := 0;
+  for a in select * from jsonb_array_elements(coalesce(p_data -> 'achievements', '[]')) loop
+    n := n + 1; if n > 60 then perform app.fail(400, 'A game can have 60 achievements.'); end if;
+    s := coalesce(a ->> 'key', '');
+    if s !~ '^[a-z0-9][a-z0-9-]{0,39}$' then perform app.fail(400, 'The key of an achievement has small letters, digits and -. This one does not: ' || left(s, 40)); end if;
+    if app.line(a ->> 'name', 60) = '' then perform app.fail(400, 'The achievement ' || s || ' needs a name.'); end if;
+    keys := keys || s;
+    insert into app.achievements (game_id, key, name, about, secret, sort) values (g.id, s, app.line(a ->> 'name', 60), app.line(a ->> 'about', 160), coalesce((a ->> 'secret')::boolean, false), n)
+      on conflict (game_id, key) do update set name = excluded.name, about = excluded.about, secret = excluded.secret, sort = excluded.sort;
+  end loop;
+  delete from app.achievements where game_id = g.id and key <> all (keys);
+  return app.game_full(g);
+end $$;
+
+create function public.game_delete(p_slug text) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare u uuid := app.need_user();
+begin
+  delete from app.games where slug = p_slug and owner = u and status <> 'hidden';
+  if not found then perform app.fail(404, 'You have no game with this address.'); end if;
+  return '{"ok": true}'::jsonb;
+end $$;
+
+-- ------------------------------------------------------------------ for the admin
+
+create function public.admin_queue() returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  perform app.need_admin();
+  return jsonb_build_object(
+    'games', coalesce((select jsonb_agg(app.game_full(g) || jsonb_build_object('by', (select username from app.profiles where id = g.owner)) order by g.status = 'pending' desc, g.updated_at desc) from app.games g where g.status <> 'draft'), '[]'::jsonb),
+    'reports', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'target', r.target, 'excerpt', r.excerpt, 'reason', r.reason, 'at', r.created_at, 'by', (select username from app.profiles where id = r.by_id)) order by r.created_at) from app.reports r where r.done_at is null), '[]'::jsonb));
+end $$;
+
+create function public.admin_game(p_slug text, p_status text, p_note text default '', p_featured int default null) returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  perform app.need_admin();
+  update app.games set status = p_status, note = left(coalesce(p_note, ''), 500), featured = coalesce(p_featured, featured), published_at = case when p_status = 'published' then coalesce(published_at, now()) else published_at end where slug = p_slug;
+  return public.admin_queue();
+end $$;
+
+-- p_remove takes the reported thing away: hides the game or review, closes the lobby or the account
+create function public.admin_report(p_id bigint, p_remove boolean) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare r app.reports;
+begin
+  perform app.need_admin();
+  select * into r from app.reports where id = p_id;
+  if p_remove then
+    if r.kind = 'game' then update app.games set status = 'hidden', note = 'Taken down after a report.' where slug = r.target;
+    elsif r.kind = 'review' then update app.reviews set hidden = true where id::text = r.target;
+    elsif r.kind = 'lobby' then delete from app.lobbies where code = r.target;
+    elsif r.kind = 'player' then update app.profiles set is_banned = true where username = r.target and not is_admin; delete from app.lobbies where host in (select id from app.profiles where username = r.target and is_banned);
+    end if;
+  end if;
+  update app.reports set done_at = now() where kind = r.kind and target = r.target and done_at is null;
+  return public.admin_queue();
+end $$;
+
+-- ------------------------------------------------------------------ pictures of the games
+
+create function public.may_upload(p_name text) returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and p_name ~ '^[0-9a-f-]{36}/[a-z0-9-]{1,60}\.(webp|jpg|png)$' and split_part(p_name, '/', 1) = auth.uid()::text
+    and (select count(*) from storage.objects o where o.bucket_id = 'media' and o.name like auth.uid()::text || '/%') < 200 $$;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ('media', 'media', true, 2097152, array['image/webp', 'image/jpeg', 'image/png']) on conflict (id) do nothing;
+create policy "people upload pictures into their own folder" on storage.objects for insert to authenticated with check (bucket_id = 'media' and public.may_upload(name));
+
+-- ------------------------------------------------------------------ who may call what
+
+do $$
+declare
+  everybody constant text[] := array['games_list', 'game_get', 'reviews_list', 'lobby_list', 'lobby_find', 'lobby_open', 'lobby_update', 'lobby_join', 'lobby_send', 'lobby_poll', 'lobby_leave', 'profile_get'];
+  members constant text[] := array['me', 'me_update', 'beat', 'library', 'favourite_set', 'achievement_unlock', 'account_delete', 'friends_list', 'friend_request', 'friend_answer', 'friend_remove', 'friend_block', 'invite_send', 'invite_clear',
+    'review_save', 'review_delete', 'review_helpful', 'report', 'my_games', 'game_save', 'game_delete', 'admin_queue', 'admin_game', 'admin_report', 'may_upload'];
+  f record;
+begin
+  for f in select p.oid::regprocedure as sig, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = any (everybody || members) loop
+    execute 'revoke all on function ' || f.sig || ' from public, anon, authenticated';
+    execute 'grant execute on function ' || f.sig || ' to authenticated' || case when f.proname = any (everybody) then ', anon' else '' end;
+  end loop;
+end $$;
+revoke all on all tables in schema app from public, anon, authenticated;
+revoke all on all functions in schema app from public, anon, authenticated;
+
+-- on Supabase a small clock throws away dead lobbies. Without pg_cron it happens with every new lobby
+do $$ begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.schedule('games-tidy', '*/10 * * * *', 'select app.tidy()');
+  end if;
+exception when others then raise notice 'No clock: %', sqlerrm;
+end $$;
+
+notify pgrst, 'reload schema';
+
+-- ------------------------------------------------------------------ the first games
+
+insert into app.games (slug, developer, title, tagline, about, url, cover, shots, video, tags, min_players, max_players, needs, mic, support_url, source_url, featured, status, published_at)
+  values ('last-post', 'bilalguvenc', 'Last Post', 'By day you build. By night you hold the wall. A first-person zombie defence game for one to four players.', 'The town is lost. Post 7 is not. It is a petrol station in a small northern town, some time in the early 1980s, with a few people and a fire in a drum. Hold it for ten nights.
+
+## By day
+You see the post from above and can stop the clock whenever you like.
+- Build walls, gates, watchtowers, floodlights, sentry guns, gardens and a workshop. Change your mind and everything comes back.
+- Send scouts into nine places in the town, from the corner shop to the army roadblock. You see the odds before anybody leaves.
+- Strangers come to the gate. Everybody needs a bed, and everybody eats.
+
+## By night
+Then it gets dark, and you stand on the wall yourself.
+- About 160 infected on the first night, more than 1,200 on the last, hundreds of them at the same time.
+- Pistol, shotgun, submachine gun and rifle, petrol bombs and a clock bomb that calls them all to one place.
+- Your people fight next to you. Send them somewhere, let them follow you or repair the wall.
+- If you die, you go on as somebody else. As long as somebody is left.
+
+## Together
+Up to four players hold one post, with voice and text chat. You build together by day and fight together by night.
+
+A director watches how you cope. If you do well, it sends more. No two nights are the same.', 'https://lastpost.bilalguvenc.com/', '/img/last-post/cover.webp', array['/img/last-post/night.webp', '/img/last-post/day.webp', '/img/last-post/friend.webp', '/img/last-post/fire.webp', '/img/last-post/town.webp', '/img/last-post/tower.webp', '/img/last-post/roof.webp', '/img/last-post/stranger.webp']::text[], '/img/last-post/trailer.mp4', array['zombies', 'base building', 'first person', 'co-op', 'survival', 'voice chat']::text[], 1, 4, 'A PC with keyboard and mouse, Chrome or Edge. The first start loads about 40 MB.', true, '', 'https://github.com/abilalguvenc/LastPost', 100, 'published', '2026-12-22')
+  on conflict (slug) do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'first-light', 'First light', 'Hold the post through a night.', false, 1 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'halfway', 'Halfway', 'Hold it through night five.', false, 2 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'ten-nights', 'Post 7 holds', 'Hold it for all ten nights.', false, 3 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'not-alone', 'Not alone', 'See the sunrise together with a friend.', false, 4 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'open-gate', 'Open gate', 'Save a stranger during the night.', false, 5 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'nobody-lost', 'Nobody left behind', 'From night three on: see the sunrise with everybody alive.', false, 6 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'not-one-plank', 'Not one plank', 'From night three on: lose no wall in a night.', false, 7 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'sharp-eye', 'Sharp eye', '40 headshots in one night.', false, 8 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'one-hundred', 'One hundred', 'Stop 100 infected yourself in one night.', false, 9 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'a-thousand-less', 'A thousand less', 'Stop 1,000 infected in one game.', false, 10 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'full-house', 'Full house', 'Ten people live at the post.', false, 11 from app.games where slug = 'last-post' on conflict do nothing;
+insert into app.achievements (game_id, key, name, about, secret, sort) select id, 'last-one', 'The last one', 'See the sunrise with nobody else left.', true, 12 from app.games where slug = 'last-post' on conflict do nothing;
+
+commit;

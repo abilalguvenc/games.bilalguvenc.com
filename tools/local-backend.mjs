@@ -1,0 +1,73 @@
+// A stand-in for Supabase on your own computer: a real Postgres (PGlite) with the real migration, and just enough of the web addresses around it.
+// It speaks /rest/v1/rpc, /auth/v1 (email and password only) and /storage/v1. For development and tests, never for the internet.
+import { PGlite } from '@electric-sql/pglite';
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { migrations, seed } from './setup-sql.mjs';
+
+// what a Supabase project has before our migration runs
+const BEFORE = `
+  create role anon nologin; create role authenticated nologin;
+  create schema auth; create table auth.users (id uuid primary key default gen_random_uuid(), email text unique, secret text, created_at timestamptz not null default now());
+  create function auth.uid() returns uuid language sql stable as $$ select nullif(nullif(current_setting('request.jwt.claims', true), '')::json ->> 'sub', '')::uuid $$;
+  grant usage on schema auth to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;
+  create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text, type text, body bytea, unique (bucket_id, name)); alter table storage.objects enable row level security;
+  grant usage on schema storage to authenticated; grant insert on storage.objects to authenticated;
+  alter default privileges in schema public grant execute on functions to anon, authenticated;
+`;
+
+const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+
+export async function createBackend({ dir = null } = {}) {
+  const db = dir ? new PGlite(dir) : new PGlite(); await db.waitReady;
+  const there = (await db.query("select 1 from pg_namespace where nspname = 'app'")).rows.length > 0;
+  if (!there) { await db.exec(BEFORE); await db.exec(migrations()); await db.exec(seed()); }
+  const key = randomBytes(32), refresh = new Map(), types = new Map();
+  for (const f of (await db.query("select p.proname as name, p.proargnames as names, array(select format_type(t, null) from unnest(p.proargtypes) t) as types from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'")).rows) types.set(f.name, Object.fromEntries((f.names || []).slice(0, f.types.length).map((n, i) => [n, f.types[i]])));
+
+  // one call of the API, as the person with this id, or as a guest
+  const rpc = (user, fn, args = {}, headers = {}) => db.transaction(async tx => {
+    const t = types.get(fn); if (!t) throw Object.assign(new Error('Could not find the function public.' + fn), { code: 'PGRST202' });
+    const names = Object.keys(args); for (const n of names) if (!(n in t)) throw Object.assign(new Error('Could not find the function public.' + fn + ' with the parameter ' + n), { code: 'PGRST202' });
+    await tx.query("select set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)", [user ? JSON.stringify({ sub: user, role: 'authenticated' }) : '', JSON.stringify(headers)]);
+    await tx.exec('set local role ' + (user ? 'authenticated' : 'anon'));
+    const sent = JSON.stringify(args), list = names.map(n => n + ' => ' + (t[n] === 'jsonb' ? "($1::jsonb -> '" + n + "')" : "($1::jsonb ->> '" + n + "')::" + t[n]));
+    return (await tx.query('select public.' + fn + '(' + list.join(', ') + ') as r' + (names.length ? '' : ' where $1::jsonb is not null'), [sent])).rows[0].r;
+  });
+
+  const token = user => { const now = Math.floor(Date.now() / 1000), body = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64({ sub: user.id, email: user.email, role: 'authenticated', aud: 'authenticated', iat: now, exp: now + 3600 }); return body + '.' + createHmac('sha256', key).update(body).digest('base64url'); };
+  const read = t => { try { const [h, b, s] = t.split('.'), want = createHmac('sha256', key).update(h + '.' + b).digest(), got = Buffer.from(s, 'base64url'); if (got.length !== want.length || !timingSafeEqual(got, want)) return null; const c = JSON.parse(Buffer.from(b, 'base64url').toString()); return c.exp > Date.now() / 1000 ? c : null; } catch { return null; } };
+  const person = u => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, email_confirmed_at: u.created_at, created_at: u.created_at, app_metadata: { provider: 'email', providers: ['email'] }, user_metadata: {}, identities: [] });
+  const session = u => { const r = randomUUID(); refresh.set(r, u.id); return { access_token: token(u), token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: r, user: person(u) }; };
+  const hash = (p, salt = randomBytes(16).toString('hex')) => salt + ':' + scryptSync(p, salt, 32).toString('hex'), same = (p, h) => hash(p, h.split(':')[0]) === h;
+  const byId = async id => (await db.query('select * from auth.users where id = $1', [id])).rows[0];
+  const signUp = async (email, password) => (await db.query('insert into auth.users (email, secret) values ($1, $2) returning *', [email.toLowerCase(), hash(password)])).rows[0];
+
+  // answers a request, or gives false if it is none of ours
+  const handle = async (req, res) => {
+    const url = new URL(req.url, 'http://localhost'), at = url.pathname; if (!/^\/(rest|auth|storage)\/v1\//.test(at)) return false;
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization, apikey, content-type, x-client-info, x-supabase-api-version', 'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS' };
+    const say = (status, body, type = 'application/json') => { res.writeHead(status, { ...cors, 'content-type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); return true; };
+    if (req.method === 'OPTIONS') return say(204, '', 'text/plain');
+    const parts = []; for await (const c of req) parts.push(c); const raw = Buffer.concat(parts), json = () => { try { return JSON.parse(raw.toString() || '{}'); } catch { return {}; } };
+    const bearer = (req.headers.authorization || '').replace(/^Bearer /i, ''), claims = bearer.includes('.') ? read(bearer) : null;
+    try {
+      if (at.startsWith('/rest/v1/rpc/')) { if (bearer.includes('.') && !claims) return say(401, { code: 'PGRST301', message: 'JWT expired' }); return say(200, await rpc(claims?.sub, at.slice(13), json(), { 'x-forwarded-for': req.socket.remoteAddress })); }
+      if (at === '/auth/v1/settings') return say(200, { external: { email: true, google: false, github: false, discord: false }, disable_signup: false, mailer_autoconfirm: true });
+      if (at === '/auth/v1/signup') { const { email, password } = json(); if (!email || !password || password.length < 6) return say(422, { code: 'weak_password', msg: 'Password should be at least 6 characters.' }); if ((await db.query('select 1 from auth.users where email = $1', [email.toLowerCase()])).rows.length) return say(422, { code: 'user_already_exists', msg: 'User already registered' }); return say(200, session(await signUp(email, password))); }
+      if (at === '/auth/v1/token') {
+        const body = json(); if (url.searchParams.get('grant_type') === 'refresh_token') { const id = refresh.get(body.refresh_token), u = id && await byId(id); if (!u) return say(400, { code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }); refresh.delete(body.refresh_token); return say(200, session(u)); }
+        const u = (await db.query('select * from auth.users where email = $1', [String(body.email).toLowerCase()])).rows[0]; return u && same(String(body.password), u.secret) ? say(200, session(u)) : say(400, { code: 'invalid_credentials', msg: 'Invalid login credentials' });
+      }
+      if (at === '/auth/v1/logout') return say(204, '', 'text/plain');
+      if (at === '/auth/v1/user') { const u = claims && await byId(claims.sub); return u ? say(200, person(u)) : say(401, { code: 'bad_jwt', msg: 'invalid claim' }); }
+      if (at.startsWith('/storage/v1/object/public/media/')) { const o = (await db.query("select type, body from storage.objects where bucket_id = 'media' and name = $1", [decodeURIComponent(at.slice(32))])).rows[0]; return o ? say(200, Buffer.from(o.body), o.type) : say(404, { error: 'not found' }); }
+      if (at.startsWith('/storage/v1/object/media/') && req.method === 'POST') {
+        const name = decodeURIComponent(at.slice(25)); if (!claims) return say(401, { message: 'Sign in first.' }); if (raw.length > 2097152) return say(413, { message: 'The file is too large.' });
+        await db.transaction(async tx => { await tx.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]); await tx.exec('set local role authenticated'); await tx.query("insert into storage.objects (bucket_id, name, type, body) values ('media', $1, $2, $3)", [name, req.headers['content-type'], raw]); }); return say(200, { Key: 'media/' + name });
+      }
+      return say(404, { message: 'The local stand-in does not know ' + at });
+    } catch (e) { const c = String(e.code || ''); return say(/^PT\d{3}$/.test(c) ? +c.slice(2) : c === '42501' ? 401 : c === 'PGRST202' ? 404 : 400, { code: c, message: e.message, details: null, hint: null }); }
+  };
+  return { db, rpc, signUp, handle, close: () => db.close() };
+}

@@ -1,0 +1,12 @@
+{
+  "site": {
+    "url": "https://games.bilalguvenc.com",
+    "name": "games.bilalguvenc.com",
+    "github": "https://github.com/abilalguvenc"
+  },
+  "supabase": {
+    "url": "https://zgqxmpuebakvlnpgilda.supabase.co",
+    "key": "sb_publishable_mNQ_Mw7WQdOrUCP-DD25Wg_MBs2p9T-"
+  },
+  "donate": []
+}

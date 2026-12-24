@@ -1,0 +1,32 @@
+// Types for https://games.bilalguvenc.com/sdk/v1.js
+export interface Who { name: string; username: string | null }
+export interface Lobby {
+  code: string; title: string; detail: string; version: string; visibility: 'public' | 'friends' | 'private'; state: 'waiting' | 'playing';
+  players: number; max_players: number; created_at: string; host: Who; friend: boolean; mine: boolean; game: { slug: string; title: string; cover: string };
+}
+export type Data = unknown;   // anything JSON can carry, or bytes. Bytes arrive as a Uint8Array
+export interface SendOptions { fast?: boolean }   // fast: may get lost, never waits. For positions and the like
+export interface Player extends Who { id: number; send(data: Data, o?: SendOptions): boolean; close(): void; readonly waiting: number }
+export interface Line extends Who { id: number; send(text: string): Promise<unknown>; receive(ms?: number): Promise<string> }
+export interface HostOptions {
+  maxPlayers?: number; title?: string; detail?: string; visibility?: Lobby['visibility']; state?: Lobby['state']; name?: string;
+  signalOnly?: boolean;                 // you have your own network code: you get a 'guest' with send() and receive() for texts, nothing else
+  iceServers?: RTCIceServer[];          // your own TURN server, for players behind strict routers
+}
+export interface Room { readonly code: string; readonly link: string; readonly isHost: boolean; lobby: Lobby; invite(): Promise<'opened' | 'copied'>; close(): void }
+export interface HostRoom extends Room {
+  readonly players: Player[]; send(data: Data, o?: SendOptions): void;
+  update(o: { players?: number; maxPlayers?: number; state?: Lobby['state']; title?: string; detail?: string; visibility?: Lobby['visibility'] }): Promise<Lobby>;
+  closeLobby(): void;
+  on(name: 'player' | 'leave', fn: (p: Player) => void): () => void; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'guest', fn: (line: Line) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void;
+}
+export interface GuestRoom extends Room { host: Player; send(data: Data, o?: SendOptions): boolean; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void }
+export interface SignalRoom extends Room { line: Line; on(name: 'closed', fn: (why: Error) => void): () => void }
+export interface Hub {
+  readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean }; readonly joinCode: string | null;
+  on(name: 'player', fn: (p: Hub['player']) => void): () => void;
+  lobbies(o?: { sameVersion?: boolean }): Promise<Lobby[]>; host(o?: HostOptions): Promise<HostRoom>;
+  join(code: string, o: { signalOnly: true; name?: string }): Promise<SignalRoom>; join(code: string, o?: { iceServers?: RTCIceServer[]; name?: string }): Promise<GuestRoom>;
+  unlock(key: string): Promise<boolean>;
+}
+declare global { interface Window { GamesSDK: { init(o: { game: string; version?: string; name?: string }): Promise<Hub>; home: string; version: 1 } } }

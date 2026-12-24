@@ -1,0 +1,264 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 899072e..bc452c9 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,6 +11,8 @@ New:
+ - **Tell me what is wrong, or what you wish for.** F8 opens a form, also from the title page and the Esc menu. It shows the picture and everything else that goes with your words, and sends nothing before you press Send. Without internet the message waits and goes out later.
+ - **When the game breaks, it offers the same form** with the error in it.
+ - **Play notes in the settings**, off unless you switch it on: numbers for balancing, like the night you reached and what killed the post. No name.
++- **Open a lobby.** On the website, Play together can put your post on the list of games.bilalguvenc.com. People come in with one click, without sending codes. Codes still work as before, also in the file on your own disk.
++- **Achievements** on games.bilalguvenc.com, if you are signed in there.
+ 
+ ## 0.4.3, 23 December 2026
+ 
+diff --git a/game/src/lobby.ts b/game/src/lobby.ts
+new file mode 100644
+index 0000000..d1aa19b
+--- /dev/null
++++ b/game/src/lobby.ts
+@@ -0,0 +1,26 @@
++// Open lobbies. games.bilalguvenc.com lists who waits for players, and the codes that friends send each other by hand travel through it by themselves. The game itself still goes straight from one computer to the other.
++// Only the game on a website asks for it. The file on your own disk stays alone, and without an answer everything works as before.
++import type { GameState, NightResult } from './types.ts';
++
++export interface LobbyLine { name: string; send(t: string): Promise<unknown>; receive(ms?: number): Promise<string> }   // carries texts to one other player until the direct line is there
++export interface LobbyNews { players: number; state: 'waiting' | 'playing'; detail: string }
++export interface LobbyRoom { code: string; link: string; line: LobbyLine; on(what: 'guest' | 'closed', f: (x: any) => void): unknown; update(n: LobbyNews): Promise<unknown>; close(): void }
++export interface LobbyHub {
++  online: boolean; player: { name: string; signedIn: boolean }; joinCode: string | null;   // joinCode = somebody came here with an invitation or from the list
++  host(o: { maxPlayers: number; title: string; name?: string; detail: string; state: string; signalOnly: true }): Promise<LobbyRoom>; join(code: string, o: { signalOnly: true; name?: string }): Promise<LobbyRoom>; unlock(key: string): Promise<boolean>;
++}
++
++const LOBBY_HOME = 'https://games.bilalguvenc.com';
++export const findLobbies = (version: string): Promise<LobbyHub | null> => new Promise(done => {
++  if (!/^https?:$/.test(location.protocol)) { done(null); return; }
++  const s = document.createElement('script'); s.src = LOBBY_HOME + '/sdk/v1.js'; s.onerror = () => done(null);
++  s.onload = () => { (window as any).GamesSDK.init({ game: 'last-post', version }).then((h: LobbyHub) => done(h.online ? h : null), () => done(null)); }; document.head.append(s);
++});
++
++// What a night was worth. The names are the ones in the list on the website. s = the post after the night, lived = somebody saw the sunrise
++export const medalsFor = (lived: boolean, s: GameState, n: NightResult, together: boolean, last: number): string[] => {
++  const l: string[] = [], give = (key: string, yes: boolean): void => { if (yes) l.push(key); };
++  give('sharp-eye', n.headshots >= 40); give('one-hundred', n.yourKills >= 100); give('a-thousand-less', s.total.kills >= 1000); if (!lived) return l;
++  give('first-light', true); give('halfway', n.night >= 5); give('ten-nights', n.night >= last); give('not-alone', together); give('open-gate', n.strangers.length > 0);
++  give('nobody-lost', n.night >= 3 && !n.dead.length); give('not-one-plank', n.night >= 3 && !n.wallsLost); give('full-house', s.people.length >= 10); give('last-one', s.people.length === 1); return l;
++};
+diff --git a/game/src/main.ts b/game/src/main.ts
+index 3271ec1..3586915 100644
+--- a/game/src/main.ts
++++ b/game/src/main.ts
+@@ -25,6 +25,7 @@ import { createFeedback } from './feedback.ts';
+ import type { FbGame } from './feedback.ts';
+ import { DAY_END, HURT_LIMIT, LAST_NIGHT, PLACES, RECIPES, START, STRUCTS, WEAPONS } from './data.ts';
+ import { answerVisitor, cancelCraft, craft, ecoArmPlan, ecoPerson, endDay, forecast, forget, improve, load, nameYou, newGame, plainName, save, sendTrip, setArm, setScouts, setTask, startDay } from './economy.ts';
++import { findLobbies, medalsFor } from './lobby.ts'; import type { LobbyHub, LobbyLine, LobbyNews, LobbyRoom } from './lobby.ts';
+ import type { Actions, BuildTool, Difficulty, GameState, Person, MorningReport, NightResult, Settings, StructKind, PlayerRow, TogetherView } from './types.ts';
+ declare const FILES: Record<string, any>, SOUNDS: Record<string, string>, GLSL: string, CREDITS: string, BUILD: string, VERSION: string;
+ 
+@@ -74,16 +75,17 @@ export async function boot(): Promise<void> {
+   };
+   const endNight = async (): Promise<void> => {
+     const s = state!, n = night!; if (busy) return; busy = true; const won = n.over === 'won'; if (document.pointerLockElement) document.exitPointerLock(); ui.director(null); await ui.fade('black', won ? 900 : 1200); lastNight = n.close(); if (feedback) feedback.note('night_end', nightFacts(s, n, lastNight)); if (nightNow) for (const q of nightNow.players) { const f = friends.find(o => o.no === q.no); if (f) f.id = q.id; } setMates(); calmLoops(); if (paused) { paused = false; ui.pause(false); } clearKeys();
+-    if (!won) { mode = 'over'; keep(SAVE_KEY, null); s.total.kills += lastNight.kills; for (const d of lastNight.dead) { const p = s.people.find(q => q.id === d.id); if (p) s.fallen.push({ name: p.name, day: s.day, how: d.how }); } audio.music('lost'); ui.over(false, s, lastNight); theEnd(false); title = null; duskFrom = [MID - 20, 9, MID + 34]; } else { const last = s.day; report = startDay(s, lastNight); R.cleanBlood(); fx.clear(); if (!s.people.length) { mode = 'over'; keep(SAVE_KEY, null); ui.over(false, s, lastNight); theEnd(false); } else if (last === LAST_NIGHT) { mode = 'over'; keep(SAVE_KEY, null); audio.music('dawn'); ui.over(true, s, lastNight); theEnd(true); } else { if (!s.people.some(p => p.id === s.you)) s.you = s.people[0].id; openMorning(s, report); keep(SAVE_KEY, save(s)); welcome(); } } night = null; await ui.fade('clear', 900); busy = false;
++    if (!won) { mode = 'over'; keep(SAVE_KEY, null); s.total.kills += lastNight.kills; for (const d of lastNight.dead) { const p = s.people.find(q => q.id === d.id); if (p) s.fallen.push({ name: p.name, day: s.day, how: d.how }); } audio.music('lost'); ui.over(false, s, lastNight); theEnd(false); title = null; duskFrom = [MID - 20, 9, MID + 34]; } else { const last = s.day; report = startDay(s, lastNight); R.cleanBlood(); fx.clear(); if (!s.people.length) { mode = 'over'; keep(SAVE_KEY, null); ui.over(false, s, lastNight); theEnd(false); } else if (last === LAST_NIGHT) { mode = 'over'; keep(SAVE_KEY, null); audio.music('dawn'); ui.over(true, s, lastNight); theEnd(true); } else { if (!s.people.some(p => p.id === s.you)) s.you = s.people[0].id; openMorning(s, report); keep(SAVE_KEY, save(s)); welcome(); } } honour(won && s.people.length > 0, s, lastNight, !!nightNow && nightNow.players.length > 1); night = null; await ui.fade('clear', 900); busy = false;
+   };
+ 
+   // ---------- friends: up to four computers, one post ----------
+   // The host's computer runs the game and is always right. Every friend is connected to it, not to the other friends. A friend's computer gets the day piece by piece, asks for every change, and at night moves only its own person.
+   // on = plays along, late = came in the middle of a night and waits for the morning, id = the person they control, sent = what they know already
+   interface Friend { no: number; net: Net; name: string; id: number; on: boolean; late: boolean; ready: boolean; sent: Map<string, string>; speed: number }
+-  const TOOLS: BuildTool[] = [null, 'remove', 'move', ...(Object.keys(STRUCTS) as StructKind[])], tog: TogetherView = { step: 'choose', role: null, code: '', error: null, ping: null, names: [], more: false, playing: false }, inbox: [Friend, string | Uint8Array][] = [], MAX_FRIENDS = 3;
++  const TOOLS: BuildTool[] = [null, 'remove', 'move', ...(Object.keys(STRUCTS) as StructKind[])], tog: TogetherView = { step: 'choose', role: null, code: '', error: null, ping: null, names: [], more: false, playing: false, lobby: 'no', link: '' }, inbox: [Friend, string | Uint8Array][] = [], MAX_FRIENDS = 3;
+   const friends: Friend[] = [];   // on the host: everybody. On a friend's computer: only the host
+   let dial: Net | null = null, role: 'host' | 'guest' | null = null, myNo = 0, team: { no: number; name: string; ready: boolean }[] = [], nightNow: NightLink | null = null, stun = true, togOpen = false, syncT = 0, linkT = 0, ticker: Worker | null = null, blind = false;   // dial = the line that is being set up. team = what the host says about the other friends
++  let hub: LobbyHub | null = null, room: LobbyRoom | null = null, wantRoom = false, lobbyIn = '', newsT = 0, told = ''; const calls = new Set<Net>(), medals = new Set<string>();   // room = our open lobby, lobbyIn = the code of the one we come in through, calls = the lines to people who are on their way in
+   const online = (): boolean => friends.length > 0, hosting = (): boolean => role === 'host' && friends.some(f => f.on), send = (f: Friend, m: Record<string, unknown>): void => f.net.send(JSON.stringify(m)), tell = (m: Record<string, unknown>): void => { for (const f of friends) send(f, m); };
+   const tellOn = (m: Record<string, unknown>, to?: number): void => { const t = JSON.stringify(m); for (const f of friends) if ((f.on || borrowed) && (to === undefined || to === f.no)) f.net.send(t); };   // only those who play along
+   const nightLink = (players: Player[]): NightLink => { const them = (to?: number): Friend[] => friends.filter(f => (f.on || borrowed) && (to === undefined || to === f.no)); return { role: borrowed ? 'guest' : 'host', no: borrowed ? myNo : 0, players, tell: tellOn, bulk: (b, to) => { for (const f of them(to)) f.net.send(b); }, fast: (b, to) => { for (const f of them(to)) f.net.fast(b); }, full: to => { const f = friends.find(o => o.no === to); return !!f && f.net.heap > 5000; } }; };
+@@ -91,7 +93,7 @@ export async function boot(): Promise<void> {
+   const dayLink: DayLink = { get role() { return borrowed ? 'guest' as const : 'host' as const; }, ask: (k, m) => tellOn({ m: 'a', k, ...m }), tell: (k, m) => tellOn({ m: k, ...m }), cursor: (x, z, t, r) => { const b = cursorBytes(x, z, Math.max(0, TOOLS.indexOf(t)), r, borrowed ? myNo : 0); for (const f of friends) if (f.on || borrowed) f.net.fast(b); } };
+   const linkNow = (): DayLink | null => online() && (borrowed || hosting()) ? dayLink : null, still = (): boolean => (paused || (soft && mode === 'night')) && !linkNow();   // with a friend nothing stands still
+   const others = (): { no: number; name: string; ready: boolean }[] => role === 'guest' ? team.filter(q => q.no !== myNo) : friends.map(f => ({ no: f.no, name: f.name, ready: f.ready })), ping = (): number => Math.max(0, ...friends.map(f => f.net.ping));
+-  const showTog = (step?: TogetherView['step'], error: string | null = null, code = ''): void => { if (step) { tog.step = step; tog.error = error; tog.code = code; } tog.ping = online() ? ping() : null; tog.names = others().map(q => q.name); tog.more = role === 'host' && friends.length < MAX_FRIENDS; tog.playing = borrowed || hosting() || late || friends.some(f => f.late) || (!online() && !!state && mode !== 'over'); if (togOpen) ui.together({ ...tog }); };
++  const showTog = (step?: TogetherView['step'], error: string | null = null, code = ''): void => { if (step) { tog.step = step; tog.error = error; tog.code = code; } tog.ping = online() ? ping() : null; tog.names = others().map(q => q.name); tog.lobby = lobbyIn ? 'join' : room ? 'open' : wantRoom ? 'opening' : hub ? 'can' : 'no'; tog.link = room ? room.link : ''; tog.more = role === 'host' && friends.length < MAX_FRIENDS; tog.playing = borrowed || hosting() || late || friends.some(f => f.late) || (!online() && !!state && mode !== 'over'); if (togOpen) ui.together({ ...tog }); };
+   const showLink = (): void => ui.link(online() ? { role: role || 'host', ping: ping(), ready: ready.me, others: others() } : null);
+   const sendTeam = (): void => { if (role !== 'host') return; const list = [{ no: 0, name: set.name, ready: ready.me }, ...others()]; for (const f of friends) send(f, { m: 'team', no: f.no, list }); setMates(); showLink(); };
+   const allReady = (): boolean => ready.me && friends.every(f => !f.on || f.ready);
+@@ -132,17 +134,33 @@ export async function boot(): Promise<void> {
+   }, list = (on: boolean): void => { if (on === listOpen || (on && mode !== 'day' && mode !== 'night' && mode !== 'report')) return; listOpen = on; if (on) { at.x = innerWidth / 2; at.y = innerHeight / 2; mouse.l = mouse.r = false; showList(); } else ui.players(null); };
+   const friendCame = (net: Net): void => {
+     role = net.role; let no = 0; if (role === 'host') for (no = 1; friends.some(f => f.no === no);) no++; const f: Friend = { no, net, name: '', id: 0, on: false, late: false, ready: false, sent: new Map(), speed: -1 }; friends.push(f); voice.add(no, net); { const s = strays.get(net); if (s) { strays.delete(net); voice.stream(no, s); } if (friends.length === 1) ui.chat.add('', 'You are connected. Hold ' + set.talk.replace(/^Key|^Digit/, '') + ' to talk, press T to write.', 'info'); } send(f, { m: 'name', name: set.name }); keepGoing(true); audio.play('radio', null, 0.7);
+-    if (role === 'guest') { ready.me = late = false; team = []; if (mode !== 'menu') openMenu(); togOpen = true; showTog('open'); } else { if (state && mode !== 'menu' && mode !== 'over') { if (mode === 'day' || mode === 'report') welcome(f); else { f.late = true; send(f, { m: 'late' }); } } if (mode === 'menu') togOpen = true; showTog('open', f.late ? 'It is night. Your friend joins at sunrise.' : null); } sendTeam(); showLink();
++    if (role === 'guest') { closeLobby(); ready.me = late = false; team = []; if (mode !== 'menu') openMenu(); togOpen = true; showTog('open'); } else { if (state && mode !== 'menu' && mode !== 'over') { if (mode === 'day' || mode === 'report') welcome(f); else { f.late = true; send(f, { m: 'late' }); } } if (mode === 'menu') togOpen = true; showTog('open', f.late ? 'It is night. Your friend joins at sunrise.' : null); } sendTeam(); showLink();
+   };
+   const friendLeft = (f: Friend, why: string): void => {
+     const i = friends.indexOf(f); if (i < 0) return; friends.splice(i, 1); voice.remove(f.no); forgetNews(f); const who = f.name || 'Your friend';
+     if (role === 'guest') { const mine = !borrowed && !held; role = null; late = ready.me = false; team = []; keepGoing(false); ui.link(null); if (!mine) { openMenu(); act.closeTogether(); if (why) togOpen = true; } if (why) showTog('failed', why); return; }
+     if (f.on && state) { if (night) night.friendGone(f.no); setMates(); ui.say((!why ? 'You ended the connection.' : f.net.left ? who + ' has left.' : 'The line to ' + (f.name || 'your friend') + ' is dead.') + (friends.length ? '' : ' You go on alone.'), !why || f.net.left ? 'info' : 'bad'); }
+-    if (!friends.length) { if (night && paused) { calmLoops(); audio.loop('generator', 0); } ready.me = false; keepGoing(false); if (!dial) role = null; ui.link(null); if (why && !dial) showTog('failed', why); } else { sendTeam(); if (tog.step === 'open') showTog('open'); if (mode === 'day' && allReady()) goDark(); } if (f.on && state && mode === 'day') after(null);
++    if (!friends.length) { if (night && paused) { calmLoops(); audio.loop('generator', 0); } ready.me = false; keepGoing(false); if (!dial) role = null; ui.link(null); if (room) showTog('lobby'); else if (why && !dial) showTog('failed', why); } else { sendTeam(); if (tog.step === 'open') showTog('open'); if (mode === 'day' && allReady()) goDark(); } if (f.on && state && mode === 'day') after(null);
+   };
+   const endLink = (): void => { for (const f of [...friends]) { f.net.close(); friendLeft(f, ''); } }, hangUp = (): void => { const d = dial; dial = null; if (d) d.close(); };
+-  const onLine = (net: Net, n: NetState): void => { if (net === dial) { if (n === 'making' || n === 'linking') showTog(n); else if (n === 'open') { dial = null; friendCame(net); } else if (n === 'failed') showTog('failed', 'The two computers did not find each other.'); return; } const f = friends.find(o => o.net === net); if (f && n === 'lost') friendLeft(f, net.left ? (f.name || 'Your friend') + ' has left the game.' : 'The line to ' + (f.name || 'your friend') + ' is dead.'); };
+-  const phone = (): Net => { if (dial) return dial; const of = (): Friend | undefined => friends.find(f => f.net === net), net: Net = createNet(BUILD, { state: n => onLine(net, n), message: d => { const f = of(); if (f) { inbox.push([f, d]); pump(); } }, fast: b => { const f = of(); if (!f || held) return; if (b[0] === PK_CURSOR) { if (day && b.length >= 12) { const q = binIn(b); q.u8(); const x = q.f32(), z = q.f32(), t = q.u8(), r = q.u8(), no = borrowed ? q.u8() : f.no; day.mateAt(x, z, TOOLS[t] ?? null, r, no); if (!borrowed) { const c = cursorBytes(x, z, t, r, no); for (const o of friends) if (o !== f && o.on) o.net.fast(c); } } } else if (night) night.hearBytes(b, f.no); }, stream: s => { const f = of(); if (f) voice.stream(f.no, s); else strays.set(net, s); } }, stun, VERSION); dial = net; return net; };
++  const onLine = (net: Net, n: NetState): void => { if (calls.has(net)) { if (n === 'open') { calls.delete(net); if (role === 'guest' || friends.length >= MAX_FRIENDS) net.close(); else friendCame(net); } else if (n === 'failed' || n === 'lost') calls.delete(net); return; } if (net === dial) { if (n === 'making' || n === 'linking') showTog(n); else if (n === 'open') { dial = null; friendCame(net); } else if (n === 'failed') showTog('failed', 'The two computers did not find each other.'); return; } const f = friends.find(o => o.net === net); if (f && n === 'lost') friendLeft(f, net.left ? (f.name || 'Your friend') + ' has left the game.' : 'The line to ' + (f.name || 'your friend') + ' is dead.'); };
++  const ring = (): Net => { const of = (): Friend | undefined => friends.find(f => f.net === net), net: Net = createNet(BUILD, { state: n => onLine(net, n), message: d => { const f = of(); if (f) { inbox.push([f, d]); pump(); } }, fast: b => { const f = of(); if (!f || held) return; if (b[0] === PK_CURSOR) { if (day && b.length >= 12) { const q = binIn(b); q.u8(); const x = q.f32(), z = q.f32(), t = q.u8(), r = q.u8(), no = borrowed ? q.u8() : f.no; day.mateAt(x, z, TOOLS[t] ?? null, r, no); if (!borrowed) { const c = cursorBytes(x, z, t, r, no); for (const o of friends) if (o !== f && o.on) o.net.fast(c); } } } else if (night) night.hearBytes(b, f.no); }, stream: s => { const f = of(); if (f) voice.stream(f.no, s); else strays.set(net, s); } }, stun, VERSION); return net; }, phone = (): Net => dial || (dial = ring());
++  // ---- an open lobby: whoever comes from the list gets our code and sends the answer without anybody typing
++  const lobbyNews = (): LobbyNews => { const on = !!state && !borrowed && mode !== 'menu' && mode !== 'over'; return { players: 1 + friends.length, state: on ? 'playing' : 'waiting', detail: on ? (mode === 'night' || mode === 'dusk' ? 'Night ' : 'Day ') + state!.day + ', ' + state!.people.length + (state!.people.length === 1 ? ' person' : ' people') : '' }; };
++  const tellLobby = (): void => { if (!room) return; const n = lobbyNews(), t = JSON.stringify(n); if (t === told) return; told = t; room.update(n).catch(() => { told = ''; }); };
++  const letIn = async (line: LobbyLine): Promise<void> => { if (role === 'guest' || friends.length + calls.size + (dial ? 1 : 0) >= MAX_FRIENDS) { line.send('full').catch(() => {}); return; } const net = ring(); calls.add(net); try { await line.send(await net.host()); await net.accept(await line.receive(45000)); } catch (e) { calls.delete(net); net.close(); console.warn(e); } };
++  const closeLobby = (): void => { wantRoom = false; if (room) room.close(); room = null; for (const c of [...calls]) { calls.delete(c); c.close(); } };
++  const openLobby = async (): Promise<void> => {
++    if (!hub || wantRoom) return; wantRoom = true; tog.role = 'host'; showTog('lobby'); let r: LobbyRoom; const n = lobbyNews();
++    try { r = await hub.host({ maxPlayers: MAX_FRIENDS + 1, title: 'Post 7', name: set.name || undefined, detail: n.detail, state: n.state, signalOnly: true }); } catch (e) { if (wantRoom) { wantRoom = false; showTog('lobby', (e as Error).message); } return; }
++    if (!wantRoom) { r.close(); return; } room = r; told = JSON.stringify(n); r.on('guest', l => void letIn(l)); r.on('closed', () => { if (room !== r) return; room = null; wantRoom = false; if (tog.step === 'lobby') showTog('lobby', 'The lobby was closed because the connection was gone for too long.'); }); if (tog.step === 'lobby') showTog('lobby');
++  };
++  const joinLobby = async (code: string): Promise<void> => {
++    if (!hub) return; closeLobby(); hangUp(); store(); lobbyIn = code; tog.role = 'guest'; togOpen = true; showTog('making'); let r: LobbyRoom | null = null, net: Net | null = null;
++    try { r = await hub.join(code, { signalOnly: true, name: set.name || undefined }); const c = await r.line.receive(); if (c === 'full') throw new Error('This lobby is full.'); if (lobbyIn === code) { net = phone(); await r.line.send(await net.join(c)); for (let k = 0; k < 150 && dial === net && net.state !== 'failed'; k++) await new Promise(f => setTimeout(f, 300)); } }
++    catch (e) { if (lobbyIn === code) { hangUp(); showTog('failed', (e as Error).message); } } if (r) r.close();
++  };
++  const honour = (lived: boolean, s: GameState, n: NightResult, together: boolean): void => { if (hub) for (const k of medalsFor(lived, s, n, together, LAST_NIGHT)) if (!medals.has(k)) { medals.add(k); void hub.unlock(k); } };
+   const pump = (): void => { while (inbox.length && !held) { const [f, d] = inbox.shift()!; try { hearFriend(f, d); } catch (e) { console.error(e); } } }, words = (e: unknown): string => e instanceof Error && e.name === 'Error' ? e.message : 'That did not work. Try it again with a new code.';
+   const hearFriend = (f: Friend, d: string | Uint8Array): void => {
+     if (typeof d !== 'string') { if (night) night.hearBytes(d, f.no); return; } const q = JSON.parse(d) as Record<string, any>; if (q.m === 'n') { if (night) night.hear(q, f.no); return; } if (q.m === 'name') { f.name = plainName(q.name); setEars(); sendTeam(); showLink(); showTog(); return; }
+@@ -159,11 +177,11 @@ export async function boot(): Promise<void> {
+   const ownNumbers = (n: NightResult, own: NightResult | null): void => { for (const k of ['headshots', 'shots', 'hits'] as const) n[k] = own ? own[k] : 0; };
+   const takeDay = async (s: GameState, r: MorningReport | null, v: 0 | 1 | 3): Promise<void> => {
+     const my = ++turn, own = night ? night.close() : null; held = busy = true; act.closeTogether(); if (document.pointerLockElement) document.exitPointerLock(); ui.director(null); shut(); await ui.fade('black', night ? 900 : 350); if (my !== turn) return; ui.pause(false); paused = false; clearKeys(); calmLoops(); clearRoot(); const same = borrowed && !!state && state.town === s.town; borrowed = true; late = false; ready.me = false; if (same) fx.clear(); else land(s.town ?? s.seed); w.sync(s.structs); R.cleanBlood();
+-    if (r) { ownNumbers(r.night, own); report = r; openMorning(s, r); } else openDay(s); if (day) day.info.speed = v; showLink(); held = false; pump(); if (!same) { audio.play('morning', null, 0.7); const p = s.people.find(q => q.id === s.you); ui.say('You play ' + (p ? p.name : 'one of them') + '. Build, move things, look at the town from above with M.', 'info'); } await ui.fade('clear', 700); if (my === turn) busy = false;
++    if (r) { ownNumbers(r.night, own); if (own) honour(true, s, r.night, true); report = r; openMorning(s, r); } else openDay(s); if (day) day.info.speed = v; showLink(); held = false; pump(); if (!same) { audio.play('morning', null, 0.7); const p = s.people.find(q => q.id === s.you); ui.say('You play ' + (p ? p.name : 'one of them') + '. Build, move things, look at the town from above with M.', 'info'); } await ui.fade('clear', 700); if (my === turn) busy = false;
+   };
+   let askedT = -1e9; const takeNews = (c: Record<string, any>, v: 0 | 1 | 3): void => { const s = state; if (!borrowed && mode === 'menu' && performance.now() - askedT > 3000) { askedT = performance.now(); tell({ m: 'again' }); } if (!s || !borrowed || !day) return; const { structs, ...rest } = c; Object.assign(s, rest); if (structs) day.news(structs); day.info.speed = v; if (mode === 'day') after(null); };
+   const takeNight = async (s: GameState): Promise<void> => { if (!borrowed) return; const my = ++turn; held = busy = true; act.closeTogether(); shut(); ui.pause(false); paused = false; await ui.fade('black', 250); if (my !== turn) return; clearRoot(); state = s; openNight(); held = false; pump(); await ui.fade('clear', 600); if (my === turn) busy = false; };
+-  const takeEnd = async (won: boolean, s: GameState, n: NightResult): Promise<void> => { if (!borrowed) return; const my = ++turn, own = night ? night.close() : null; held = busy = true; if (document.pointerLockElement) document.exitPointerLock(); ui.director(null); await ui.fade('black', won ? 900 : 1200); if (my !== turn) return; ui.pause(false); paused = false; calmLoops(); state = s; ownNumbers(n, own); lastNight = n; mode = 'over'; night = null; day = null; audio.music(won ? 'dawn' : 'lost'); ui.over(won, s, n); held = false; pump(); await ui.fade('clear', 900); if (my === turn) busy = false; };
++  const takeEnd = async (won: boolean, s: GameState, n: NightResult): Promise<void> => { if (!borrowed) return; const my = ++turn, own = night ? night.close() : null; held = busy = true; if (document.pointerLockElement) document.exitPointerLock(); ui.director(null); await ui.fade('black', won ? 900 : 1200); if (my !== turn) return; ui.pause(false); paused = false; calmLoops(); state = s; ownNumbers(n, own); if (own) honour(won, s, n, true); lastNight = n; mode = 'over'; night = null; day = null; audio.music(won ? 'dawn' : 'lost'); ui.over(won, s, n); held = false; pump(); await ui.fade('clear', 900); if (my === turn) busy = false; };
+ 
+   // ---------- keys and mouse ----------
+   const keys = new Set<string>(), pressed = new Set<string>(), mouse = { x: 0, y: 0, dx: 0, dy: 0, l: false, r: false, lNow: false, lUp: false, rNow: false, wheel: 0, over: false }; let fake = false, quiet = false;
+@@ -198,9 +216,9 @@ export async function boot(): Promise<void> {
+     startNight: () => { if (!linkNow()) { goDark(); return; } if (mode !== 'day' || busy) return; ready.me = !ready.me; if (borrowed) { tell({ m: 'ready', on: ready.me }); showLink(); } else { sendTeam(); if (allReady()) goDark(); } },   // together: everybody has to press it
+     closeReport: () => { if (mode === 'report' && day && state) { mode = 'day'; ui.day(state, day.info); audio.play('paper', null, 0.6); store(); if (borrowed && !day.info.speed) ui.say('Your friend is still reading the report. The clock waits.', 'info'); } },
+     resume: () => pause(false), toMenu: () => { if (busy) return; if (borrowed && mode !== 'over') { endLink(); return; } if (hosting() || friends.some(f => f.late)) tell({ m: 'menu' }); void ui.fade('black', 300).then(() => { openMenu(); showLink(); }); }, settings: () => set, set: change => { Object.assign(set, change); if (change.name !== undefined) { set.name = plainName(change.name); tell({ m: 'name', name: set.name }); sendTeam(); } keep(SET_KEY, JSON.stringify(set)); audio.volume(set.volume, set.music); voice.master(set.voice); if (change.quality) useQuality(); if (change.notes !== undefined) feedback?.allow(set); }, sound: n => audio.play(n, null, 0.7),
+-    together: () => { togOpen = true; if (dial && (dial.state === 'making' || dial.state === 'waiting' || dial.state === 'linking')) showTog(); else if (online()) showTog('open', late || friends.some(f => f.late) ? 'Your friend joins at sunrise.' : null); else { tog.role = null; showTog('choose'); } },
+-    invite: () => { if (friends.length >= MAX_FRIENDS) return; tog.role = 'host'; phone().host().then(c => { if (c) showTog('invite', null, c); }).catch(e => showTog('failed', words(e))); }, join: () => { tog.role = 'guest'; showTog('join'); }, answer: t => { store(); phone().join(t).then(c => { if (c) showTog('answer', null, c); }).catch(e => showTog('join', words(e))); }, connect: t => { phone().accept(t).catch(e => showTog('invite', words(e), tog.code)); },
+-    unlink: () => { if (dial && online()) { hangUp(); showTog('open'); return; } hangUp(); endLink(); role = null; tog.role = null; showTog('choose'); },   // while another friend is being invited, only that stops
++    together: () => { togOpen = true; if (dial && (dial.state === 'making' || dial.state === 'waiting' || dial.state === 'linking')) showTog(); else if (online()) showTog('open', late || friends.some(f => f.late) ? 'Your friend joins at sunrise.' : null); else if (wantRoom) showTog('lobby'); else { tog.role = null; lobbyIn = ''; showTog('choose'); } },
++    invite: () => { if (friends.length >= MAX_FRIENDS) return; tog.role = 'host'; phone().host().then(c => { if (c) showTog('invite', null, c); }).catch(e => showTog('failed', words(e))); }, join: () => { tog.role = 'guest'; lobbyIn = ''; closeLobby(); showTog('join'); }, openLobby: () => void openLobby(), joinAgain: () => void joinLobby(lobbyIn), answer: t => { store(); phone().join(t).then(c => { if (c) showTog('answer', null, c); }).catch(e => showTog('join', words(e))); }, connect: t => { phone().accept(t).catch(e => showTog('invite', words(e), tog.code)); },
++    unlink: () => { if (dial && online()) { hangUp(); showTog('open'); return; } closeLobby(); hangUp(); endLink(); role = null; tog.role = null; lobbyIn = ''; showTog('choose'); },   // while another friend is being invited, only that stops
+     hear: (no, loud, mute) => { ears.set(nameOf(no), { loud: clamp(loud, 0.2, 2), mute }); setEars(); if (listOpen) showList(); },
+     chat: t => { const text = plainText(t); if (!text || !online()) return; ui.chat.add(set.name || 'You', text, 'me'); if (role === 'guest') tell({ m: 'chat', t: text }); else tell({ m: 'chat', no: 0, t: text }); },
+     micTest: on => voice.test(on), micPick: id => { set.mic = id; keep(SET_KEY, JSON.stringify(set)); return voice.change(); }, micLevel: () => voice.own,
+@@ -234,6 +252,7 @@ export async function boot(): Promise<void> {
+   const step = (dt: number, now: number): void => {
+     const time = now / 1000; if (hooks.frame) hooks.frame(dt);
+     if (mode !== 'night' && mode !== 'dusk' && document.pointerLockElement) document.exitPointerLock();   // somebody still shooting at sunrise takes the mouse again: here it has to be free
++    if (room && (newsT -= dt) <= 0) { newsT = 2; tellLobby(); }
+     if (online()) { linkT -= dt; if (linkT <= 0) { linkT = 0.5; showLink(); if (togOpen) showTog(); } if ((mode === 'day' || mode === 'report') && (syncT -= dt) <= 0) { syncT = 0.25; sync(); } }
+     if (mode === 'menu' && title) { if (!quiet && !blind) title.draw(dt, time); }
+     else if (mode === 'day' && day) { if (!still() && !quiet) { const go = !paused, di: DayInput = { keys, pressed, x: mouse.x, y: mouse.y, down: go && mouse.l, downNow: go && mouse.lNow, upNow: go && mouse.lUp, right: go && mouse.r, rightNow: go && mouse.rNow, dx: mouse.dx, dy: mouse.dy, wheel: go ? mouse.wheel : 0, over: go && mouse.over }; day.update(dt, di); saveT += dt; if (saveT > 12) { saveT = 0; store(); } } if (day && !quiet && !blind) { day.draw(dt, time); ui.town(day.townView()); if (day.cursor !== canvas.style.cursor) canvas.style.cursor = day.cursor; } }
+@@ -254,5 +273,6 @@ export async function boot(): Promise<void> {
+   (window as any).LASTPOST = { version: VERSION, R, pack, set, act, hooks, data: { STRUCTS, RECIPES, PLACES }, step, keys, pressed, mouse, get mode() { return mode; }, get state() { return state; }, get day() { return day; }, get night() { return night; }, get world() { return w; }, get scene() { return scene; }, get fx() { return fx; }, get paused() { return paused; }, fake: (on: boolean) => { fake = on; }, quiet: (on: boolean) => { quiet = on; },   // quiet: for tests, nothing is drawn and the robot does every step itself
+     begin, goDark, skipDusk: () => { duskT = 9; }, endNight, get level() { return level; }, get busy() { return busy; }, get net() { return friends.length ? friends[0].net : dial; }, friends, voice, get dial() { return dial; }, get borrowed() { return borrowed; }, get inGame() { return hosting(); }, tog, ready, noStun: () => { stun = false; }, get audio() { return audio; }, get ui() { return ui; } };
+   openMenu(); note.style.display = 'none'; document.getElementById('intro')?.remove(); requestAnimationFrame(loop);
++  void findLobbies(VERSION).then(h => { hub = h; if (!h) return; if (!set.name && h.player.signedIn) { act.set({ name: h.player.name }); if (mode === 'menu') ui.menu(); } if (togOpen) showTog(); if (h.joinCode) void joinLobby(h.joinCode); });
+ }
+ boot().catch(e => { document.getElementById('intro')?.remove(); const n = document.getElementById('note')!; feedback?.fallback(document.getElementById('ui')!, n, e); if (!feedback) n.style.display = 'block'; n.textContent = 'The game could not start. ' + (e instanceof Error ? e.message : String(e)); console.error(e); });
+diff --git a/game/src/types.ts b/game/src/types.ts
+index 08eff71..7110cfe 100644
+--- a/game/src/types.ts
++++ b/game/src/types.ts
+@@ -97,11 +97,11 @@ export interface Hud {
+ // ---------- playing together ----------
+ // What the sheet "Play together" shows. Every friend connects to the host: the two send each other one code each, in any chat.
+ export interface TogetherView {
+-  step: 'choose' | 'making' | 'invite' | 'join' | 'answer' | 'linking' | 'open' | 'failed';
++  step: 'choose' | 'lobby' | 'making' | 'invite' | 'join' | 'answer' | 'linking' | 'open' | 'failed';
+   role: 'host' | 'guest' | null;               // host = this computer runs the game
+   code: string;                                // invite: the code for the friend. answer: the code to send back
+   error: string | null;                        // plain words, shown in every step where it is set
+-  ping: number | null; names: string[]; more: boolean; playing: boolean;   // names = everybody else who is connected, '' = not given. more = the host can invite another friend. playing = a game is running on the host
++  ping: number | null; names: string[]; more: boolean; playing: boolean; lobby: 'no' | 'can' | 'opening' | 'open' | 'join'; link: string;   // lobby: can = the list of lobbies answers, join = this computer comes in through one. link = what brings a friend into the open lobby. names = everybody else who is connected, '' = not given. more = the host can invite another friend. playing = a game is running on the host
+ }
+ export interface LinkView { role: 'host' | 'guest'; ping: number; ready: boolean; others: { no: number; name: string; ready: boolean }[] }   // ready = pressed Start the night and waits for the rest. others = the other players, name '' = not given
+ 
+@@ -132,7 +132,8 @@ export interface Actions {
+   sound(name: 'click' | 'paper' | 'stamp' | 'deny'): void;
+   // two players
+   together(): void;                            // open the sheet "Play together" (from the menu and from the pause menu)
+-  invite(): void; join(): void;                // the two choices in step 'choose'
++  invite(): void; join(): void;                // the choices in step 'choose'
++  openLobby(): void; joinAgain(): void;        // on the website: put this post on the list of lobbies, and try the same lobby once more
+   answer(invitation: string): void;            // friend: the pasted invitation, step 'join'
+   connect(answer: string): void;               // host: the pasted answer, step 'invite'
+   unlink(): void;                              // stop: ends the connection or gives up trying
+diff --git a/game/src/ui.ts b/game/src/ui.ts
+index 985b3d6..a77e452 100644
+--- a/game/src/ui.ts
++++ b/game/src/ui.ts
+@@ -363,7 +363,7 @@ const uiCss = uiLook(`
+ .ui-togn{display:flex;align-items:center;justify-content:center;width:46h;height:46h;box-shadow:inset 0 0 0 3h var(--ink);font-size:32h;line-height:1}.ui-togn .ui-ic{display:none;width:27h;height:27h}.ui-now>.ui-togn{background:var(--amber)}.ui-done>.ui-togn{background:var(--ink);color:var(--bone)}.ui-done>.ui-togn b{display:none}.ui-done>.ui-togn .ui-ic{display:block}
+ .ui-togb,.ui-togcb{display:flex;flex-direction:column;gap:10h}.ui-togb:has(>.ui-togcb>.ui-err:not(:empty))>p{display:none}.ui-togbt{display:flex;flex-wrap:wrap;align-items:center;gap:12h}
+ .ui-togc,.ui-togf{display:block;width:100%;font:inherit;font-size:17h;font-stretch:80%;line-height:1.35;letter-spacing:.02em;color:inherit;padding:9h 12h;border:2h solid var(--ink);border-radius:0;outline:0;resize:none;word-break:break-all;overflow-y:auto;user-select:text;-webkit-user-select:text;field-sizing:content;min-height:calc(3lh + 22h);max-height:calc(8lh + 22h)}.ui-togc{background:var(--bone2);border-style:dashed}.ui-togf{background:#F7F0DE}.ui-togf:focus{box-shadow:0 0 0 4h var(--amber)}.ui-togf::placeholder{color:#6d654f;opacity:1}.ui-togc::selection,.ui-togf::selection{background:var(--amber);color:var(--ink)}
+-.ui-togsh>.ui-err{margin:-4h 0 14h}.ui-later .ui-togw{display:none}.ui-endb .ui-togwt{flex:1;font-size:20h}.ui-togwt{display:flex;align-items:center;gap:14h}.ui-togw{display:flex;gap:6h}.ui-togw i{width:13h;height:13h;background:var(--rule);animation:ui-togw 1.2s infinite}.ui-togw i:nth-child(2){animation-delay:.4s}.ui-togw i:nth-child(3){animation-delay:.8s}@keyframes ui-togw{0%,33%{background:var(--ink)}34%,100%{background:var(--rule)}}
++.ui-togc.ui-tog1{min-height:calc(1lh + 22h)}.ui-togsh>.ui-err{margin:-4h 0 14h}.ui-later .ui-togw{display:none}.ui-endb .ui-togwt{flex:1;font-size:20h}.ui-togwt{display:flex;align-items:center;gap:14h}.ui-togw{display:flex;gap:6h}.ui-togw i{width:13h;height:13h;background:var(--rule);animation:ui-togw 1.2s infinite}.ui-togw i:nth-child(2){animation-delay:.4s}.ui-togw i:nth-child(3){animation-delay:.8s}@keyframes ui-togw{0%,33%{background:var(--ink)}34%,100%{background:var(--rule)}}
+ .ui-togend{display:grid;grid-template-columns:1fr auto;align-items:start;gap:20h 24h;padding:6h 0 20h;border-bottom:2h solid var(--ink)}.ui-togend>.ui-togbt{grid-column:1/3}.ui-togtx{flex:1;display:flex;flex-direction:column;gap:12h}.ui-togend .ui-stamp{flex:none;margin:6h 8h 0 0!important}.ui-togft{display:flex;justify-content:space-between;align-items:center;gap:14h;padding-top:18h}
+ .ui-togr{display:flex;gap:5u;pointer-events:none!important}.ui-togr>*{flex:none;pointer-events:auto;white-space:nowrap}.ui-toglk{display:flex;align-items:center;gap:8u;padding-right:11u;font-size:16u;white-space:nowrap;background:var(--bone) var(--grain)}.ui-toglk .ui-role{align-self:stretch;width:28u;background:var(--mist);font-size:13u}
+ /* a long name keeps its place beside the mark, the trade then goes: the picture on the left says it too */
+@@ -404,11 +404,11 @@ export const uiTogWait = (t: UiKid): HTMLElement => uiEl('p.togwt', uiEl('span.t
+ const uiSum = (l: { kills: number }[] | undefined): number => (l || []).reduce((n, m) => n + m.kills, 0);
+ const uiNames = (l: string[]): string => { const n = l.map(q => q || 'your friend'), t = n.length < 2 ? n[0] || 'your friend' : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; return t[0].toUpperCase() + t.slice(1); };
+ const uiTogSheet = (act: Actions, version: string, newGame: () => void, land: (stamp: HTMLElement, wait: number) => void): { e: HTMLElement; up(v: TogetherView, first?: boolean): void; paste(text: string): boolean } => {
+-  let V: TogetherView = { step: 'choose', role: null, code: '', error: null, ping: null, names: [], more: false, playing: false }, seen: string | null = null, told = '';
++  let V: TogetherView = { step: 'choose', role: null, code: '', error: null, ping: null, names: [], more: false, playing: false, lobby: 'no', link: '' }, seen: string | null = null, told = '';
+   let busy = 0; const once = (f: () => void) => (): void => { const n = performance.now(); if (n < busy) return; busy = n + 500; f(); };   // a double click counts once, until the next step is there
+   // a code to send away: a click marks all of it
+-  const give = (name: string, label: string, after: () => void) => {
+-    const box = uiTogText('togc', name, 4), ic = uiIcon('copy'), lb = uiEl('span'), no = uiEl('p.err'); let timer = 0;
++  const give = (name: string, label: string, after: () => void, rows = 4) => {
++    const box = uiTogText(rows === 1 ? 'togc.tog1' : 'togc', name, rows), ic = uiIcon('copy'), lb = uiEl('span'), no = uiEl('p.err'); let timer = 0;
+     const face = (t: string, i: string): void => { uiTx(lb, t); uiUse(ic, i); };
+     const done = (): void => { c.sent = true; uiTx(no, ''); face('Copied', 'check'); clearTimeout(timer); timer = window.setTimeout(() => face('Copy again', 'copy'), 8000); up(V); };
+     const b = uiBtn('slab', () => { void uiTogCopy(box).then(ok => { act.sound(ok ? 'click' : 'deny'); if (ok) { done(); after(); } else uiTx(no, 'The browser does not let the game copy. The code is marked, press Ctrl C.'); }); }, ic, lb);
+@@ -426,21 +426,26 @@ const uiTogSheet = (act: Actions, version: string, newGame: () => void, land: (s
+   const code = give('The code for your friend', 'Copy the code', () => answer.f.focus({ preventScroll: true })), reply = give('Your answer', 'Copy the answer', () => {});
+   const pick = (icon: string, name: string, text: string, go: () => void): HTMLElement => uiBtn('togp', once(() => { act.sound('paper'); go(); }), uiEl('span.role', uiIcon(icon)), uiEl('span.togpt', uiEl('h3', name), text), uiIcon('play'));
+   let file = ''; try { if (/^file:/.test(location.protocol)) file = decodeURIComponent(location.pathname.split('/').pop() || ''); } catch { /* a strange name: the sentence works without it */ }
+-  const choose = uiEl('div', pick('mast', 'Invite a friend', 'You run the game and send the first code.', () => act.invite()), pick('radio', 'Join a friend', 'Your friend runs the game and sent you a code.', () => act.join()),
++  const list = pick('hq', 'Open a lobby', 'Your post is on the list of games.bilalguvenc.com. People come in without a code.', () => act.openLobby());
++  const choose = uiEl('div', list, pick('mast', 'Invite a friend', 'You run the game and send the first code.', () => act.invite()), pick('radio', 'Join a friend', 'Your friend runs the game and sent you a code.', () => act.join()),
+     uiEl('p.togx', uiIcon('disk'), 'Both of you need the same version. This is ' + version + (file ? ', ' + file : '') + '.'), uiEl('p.togx', uiIcon('talk'), 'You send each other one code, in any chat.'));
+   const hMake = uiTogWait('This takes a few seconds.'), hCode = uiEl('div.togb', uiEl('p', 'Any chat will do, like Discord or WhatsApp.'), code.e), gMake = uiTogWait('This takes a few seconds.'), gCode = uiEl('div.togb', uiEl('p', 'Your friend pastes it in step 2.'), reply.e), gWait = uiEl('span'), long = 'This can take half a minute.';
+   const h1 = uiTogRow(1, hMake, hCode), h2 = uiTogRow(2, uiEl('p', 'Your friend joins with your code and gets an answer for you.'), answer.e), h3 = uiTogRow(3, uiTogWait(long)), hostP = uiEl('ol.togl', h1.e, h2.e, h3.e);
+   const g1 = uiTogRow(1, uiEl('p', 'Your friend presses Invite a friend and sends it to you.'), invite.e), g2 = uiTogRow(2, gMake, gCode), g3 = uiTogRow(3, uiTogWait(gWait)), guestP = uiEl('ol.togl', g1.e, g2.e, g3.e);
+   const ping = uiEl('span'), stamp = uiEl('div.stamp', uiEl('b', 'Connected'), ping), oT = uiEl('h3'), oX = uiEl('p'), oW = uiTogWait('Waiting for the game.'), contT = uiEl('span'), contB = uiBtn('slab', () => { act.sound('stamp'); act.closeTogether(); act.continueGame(); }, contT), oB = uiEl('div.togbt', uiBtn('slab', newGame, 'New game'), contB), moreB = uiBtn('slab.ghost', once(() => { act.sound('paper'); act.invite(); }), 'Invite another friend'), openP = uiEl('div.togend', uiEl('div.togtx', oT, oX, oW), stamp, oB, uiEl('div.togbt', moreB));
++  const link = give('The link to your lobby', 'Copy the link', () => {}, 1), lT = uiEl('h3'), lX = uiEl('p'), lW = uiTogWait('This takes a few seconds.'), lCT = uiEl('span'), lC = uiBtn('slab', () => { act.sound('stamp'); act.closeTogether(); act.continueGame(); }, lCT), lB = uiEl('div.togbt', uiBtn('slab', newGame, 'New game'), lC), lobbyP = uiEl('div.togend', uiEl('div.togtx', lT, lX, lW), lB), linkP = uiEl('div.togend', uiEl('div.togtx', uiEl('p', 'Or send a friend the link.'), link.e));
++  const jP = uiEl('div.togend', uiEl('div.togtx', uiEl('h3', 'Going to the post'), uiEl('p', 'The two computers look for each other.'), uiTogWait(long)));
+   const fT = uiEl('h3'), fX = uiEl('p'), failP = uiEl('div.togend', uiEl('div.togtx', fT, fX), uiEl('div.stamp.bad', uiEl('b', 'No contact')));
+   const top = uiEl('p.err'), backT = uiEl('span'), goT = uiEl('span'), goB = uiBtn('slab', once(() => {
+     if (V.step !== 'failed') { act.sound('click'); act.closeTogether(); act.resume(); return; }
+-    const r = V.role; act.sound('paper'); act.unlink(); if (r === 'host') act.invite(); else if (r === 'guest') act.join();
++    const r = V.role, l = V.lobby; act.sound('paper'); if (l === 'join') { act.joinAgain(); return; } act.unlink(); if (r === 'host') act.invite(); else if (r === 'guest') act.join();
+   }), goT), foot = uiEl('footer.togft', uiBtn('slab.ghost', () => { act.sound('paper'); act.unlink(); }, backT), goB);
+-  const e = uiEl('section.sheet.togsh', uiEl('header', uiEl('h2', 'Play together'), uiBtn('x', () => { act.sound('paper'); act.closeTogether(); }, uiIcon('remove'))), top, choose, hostP, guestP, openP, failP, foot); e.setAttribute('role', 'dialog'); e.setAttribute('aria-label', 'Play together'); for (const x of [top, answer.err, invite.err, fT]) x.setAttribute('role', 'alert');
++  const e = uiEl('section.sheet.togsh', uiEl('header', uiEl('h2', 'Play together'), uiBtn('x', () => { act.sound('paper'); act.closeTogether(); }, uiIcon('remove'))), top, choose, lobbyP, linkP, jP, hostP, guestP, openP, failP, foot); e.setAttribute('role', 'dialog'); e.setAttribute('aria-label', 'Play together'); for (const x of [top, answer.err, invite.err, fT]) x.setAttribute('role', 'alert');
+   const up = (v: TogetherView, first = false): void => {   // first: the sheet was closed until now
+-    const st = v.step, making = st === 'making', linking = st === 'linking', guest = st === 'join' || st === 'answer' || (st !== 'invite' && v.role === 'guest'), steps = making || linking || st === 'invite' || st === 'join' || st === 'answer', turn = uiNew(e, 'step', st + guest), start = st === 'open' && !guest && !v.playing, idle = st === 'open' && guest && (!v.playing || !!v.error), other = uiNew(oB, 'start', start); V = v; if (turn || v.error) busy = 0;
++    const st = v.step, making = st === 'making', linking = st === 'linking', guest = st === 'join' || st === 'answer' || (st !== 'invite' && v.role === 'guest'), coming = v.lobby === 'join' && (making || linking), steps = !coming && (making || linking || st === 'invite' || st === 'join' || st === 'answer'), turn = uiNew(e, 'step', st + guest), start = st === 'open' && !guest && !v.playing, idle = st === 'open' && guest && (!v.playing || !!v.error), other = uiNew(oB, 'start', start); V = v; if (turn || v.error) busy = 0;
+     if (st === 'choose') { answer.put(''); invite.put(''); }
++    uiSh(list, v.lobby !== 'no'); uiSh(jP, coming); uiSh(lobbyP, st === 'lobby'); uiSh(linkP, st === 'lobby' && !!v.link);
++    if (st === 'lobby') { const old = v.playing ? null : act.saveInfo(); uiTx(lT, v.link ? 'Your lobby is open' : v.lobby === 'opening' ? 'Opening the lobby' : 'No lobby is open'); uiSh(lW, v.lobby === 'opening'); uiTx(lX, v.playing ? 'People from the list come straight into your game.' : 'People from the list come in by themselves. You can start already, they join by day.'); uiSh(lX, !!v.link); if (v.link) link.set(v.link); uiSh(lB, !!v.link && !v.playing); uiSh(lC, !!old); if (old) uiTx(lCT, 'Continue, day ' + old.day); }
+     uiSh(choose, st === 'choose'); uiSh(hostP, steps && !guest); uiSh(guestP, steps && guest); uiSh(openP, st === 'open'); uiSh(failP, st === 'failed'); uiSh(foot, st !== 'choose');
+     if (steps && !guest) {
+       if (st === 'invite' && v.code && code.set(v.code)) answer.put('');   // a new invitation: the old answer is of no use
+@@ -453,8 +458,8 @@ const uiTogSheet = (act: Actions, version: string, newGame: () => void, land: (s
+     } else if (st === 'open') {   // here v.error is only news: it is night, the friend went to the menu
+       uiTx(ping, v.ping === null ? (v.names.length + 1) + ' players' : 'Ping ' + Math.round(v.ping) + ' ms');
+       { const n = v.names.length, who = uiNames(v.names); uiTx(oT, who + (n > 1 ? ' are' : ' is') + (v.playing && !v.error ? ' in the game' : ' on the line')); } uiSh(moreB, !guest && v.more); uiTx(oX, v.error || (v.playing ? 'You hold Post 7 together now.' : start ? 'Start a game now. It opens for your friend too.' : 'Your friend starts a game now. It opens here by itself.')); uiSh(oB, start); uiSh(oW, idle); if (start && (first || turn || other)) { const old = act.saveInfo(); uiSh(contB, !!old); if (old) uiTx(contT, 'Continue, day ' + old.day); }
+-    } else if (st === 'failed') { uiTx(fT, v.error || 'The two computers did not find each other.'); uiTx(fX, guest ? 'Ask your friend for a new code.' : 'Make a new code and send it to your friend.'); uiTx(goT, 'Try again'); }
+-    uiSh(goB, st === 'failed' || (st === 'open' && v.playing && !idle)); if (st === 'open') uiTx(goT, 'Go on playing'); uiTx(backT, st === 'open' ? 'End the connection' : v.names.length ? 'Back, nobody else' : making || linking ? 'Stop' : 'Back');
++    } else if (st === 'failed') { uiTx(fT, v.error || 'The two computers did not find each other.'); uiTx(fX, v.lobby === 'join' ? 'All open lobbies are on games.bilalguvenc.com.' : guest ? 'Ask your friend for a new code.' : 'Make a new code and send it to your friend.'); uiTx(goT, 'Try again'); }
++    uiSh(goB, st === 'failed' || ((st === 'open' || st === 'lobby') && v.playing && !idle)); if (st === 'open' || st === 'lobby') uiTx(goT, 'Go on playing'); uiTx(backT, st === 'lobby' && v.lobby !== 'can' ? 'Close the lobby' : st === 'open' ? 'End the connection' : v.names.length ? 'Back, nobody else' : making || linking ? 'Stop' : 'Back');
+     const er = v.error && v.error !== seen && st !== 'open' ? v.error : '', at = st === 'invite' ? answer.err : st === 'join' ? invite.err : st === 'failed' ? fT : top; for (const x of [answer.err, invite.err, top]) uiTx(x, x === at ? er : '');
+     if (er && er !== told) { act.sound('deny'); at.animate([{ transform: 'translateX(-5px)' }, { transform: 'translateX(5px)' }, { transform: 'none' }], { duration: 160 }); } told = er;
+     if ((first || turn) && st === 'join') invite.f.focus({ preventScroll: true }); if (turn && st === 'open') land(stamp, 120);

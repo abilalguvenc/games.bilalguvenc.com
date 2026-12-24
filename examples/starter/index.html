@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Starter</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14202b; color: #fff; font: 16px system-ui, sans-serif; overflow: hidden }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none }
+  #menu { position: fixed; left: 16px; top: 16px; width: min(320px, calc(100% - 32px)) } button { font: inherit; padding: 8px 14px; margin: 0 6px 6px 0; cursor: pointer }
+  li { margin: 6px 0; display: flex; justify-content: space-between; align-items: center } ul { list-style: none; padding: 0 } #say { min-height: 1.4em }
+</style>
+<!-- 1. Load the SDK. Nothing to install, no key. -->
+<script src="https://games.bilalguvenc.com/sdk/v1.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="menu"><p id="say">Connecting</p><p><button id="host" disabled>Open a lobby</button><button id="invite" hidden>Invite</button><button id="leave" hidden>Leave</button></p><ul id="list"></ul></div>
+<script type="module">
+// A complete little co-op game: everybody is a dot and eats smaller dots. The host decides, the guests send where they point.
+// Copy this file, change 'starter' to the name of your game and begin.
+const $ = id => document.getElementById(id), say = t => { $('say').textContent = t; }, W = 1600, H = 900;
+
+// 2. Say which game this is.
+const hub = await GamesSDK.init({ game: 'starter', version: '1' });
+let room = null, me = 0, aim = { x: W / 2, y: H / 2 }, world = fresh();
+function fresh() { return { players: { 0: { x: W / 2, y: H / 2, n: hub.player.name, s: 0 } }, food: Array.from({ length: 24 }, () => ({ x: Math.random() * W, y: Math.random() * H })) }; }
+
+// 3. The host: opens a lobby and hears what the guests want.
+$('host').onclick = async () => {
+  try { room = await hub.host({ maxPlayers: 4, title: hub.player.name + ' eats dots' }); } catch (e) { return say(e.message); }
+  room.on('player', p => { world.players[p.id] = { x: W / 2, y: H / 2, n: p.name, s: 0 }; say(p.name + ' is here.'); });
+  room.on('leave', p => { delete world.players[p.id]; say(p.name + ' has left.'); });
+  room.on('message', (m, p) => { const q = world.players[p.id]; if (q && Number.isFinite(m.x) && Number.isFinite(m.y)) q.aim = { x: m.x, y: m.y }; });
+  say('Your lobby is open. The code is ' + room.code + '.'); buttons();
+};
+// 4. A guest: joins with the code from the list or from an invitation.
+async function join(code) {
+  say('Joining'); try { room = await hub.join(code); } catch (e) { return say(e.message); }
+  room.on('message', m => { me = m.you; world = m.world; }); room.on('closed', e => { room = null; me = 0; world = fresh(); say(e.message); buttons(); });
+  say('You play with ' + room.host.name + '.'); buttons();
+}
+$('invite').onclick = async () => { if (await room.invite() === 'copied') say('The link is copied.'); };
+$('leave').onclick = () => { room.close(); room = null; me = 0; world = fresh(); say('You play alone.'); buttons(); };
+function buttons() { $('host').hidden = !!room; $('invite').hidden = !room; $('leave').hidden = !room; $('list').replaceChildren(); void list(); }
+async function list() {
+  if (room) return; let l = []; try { l = await hub.lobbies(); } catch { /* the next time */ } if (room) return;
+  $('list').replaceChildren(...l.filter(x => !x.mine).map(x => { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = 'Join'; b.disabled = x.players >= x.max_players; b.onclick = () => join(x.code); li.append(x.host.name + ', ' + x.players + ' of ' + x.max_players, b); return li; }));
+}
+setInterval(list, 5000);
+
+// the game itself
+const c = $('c'), g = c.getContext('2d'), scale = () => Math.min(c.width / W, c.height / H);
+addEventListener('pointermove', e => { const k = scale(), d = devicePixelRatio; aim = { x: (e.clientX * d - (c.width - W * k) / 2) / k, y: (e.clientY * d - (c.height - H * k) / 2) / k }; });
+let last = performance.now(), sent = 0;
+function step(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (!room || room.isHost) {
+    for (const [id, p] of Object.entries(world.players)) { const a = id === '0' ? aim : p.aim || p, dx = a.x - p.x, dy = a.y - p.y, d = Math.hypot(dx, dy) || 1, v = Math.min(d, 420 * dt); p.x += dx / d * v; p.y += dy / d * v;
+      for (const f of world.food) if (Math.hypot(f.x - p.x, f.y - p.y) < 26 + p.s) { f.x = Math.random() * W; f.y = Math.random() * H; p.s = Math.min(60, p.s + 1); if (id === '0') hub.unlock('first-dot'); } }   // 5. An achievement
+  }
+  if (room && now - sent > 50) { sent = now; if (room.isHost) for (const p of room.players) p.send({ you: p.id, world }, { fast: true }); else room.send(aim, { fast: true }); }
+}
+function draw(now) {
+  requestAnimationFrame(draw); step(now); const d = devicePixelRatio; if (c.width !== innerWidth * d || c.height !== innerHeight * d) { c.width = innerWidth * d; c.height = innerHeight * d; }
+  const k = scale(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#14202b'; g.fillRect(0, 0, c.width, c.height); g.setTransform(k, 0, 0, k, (c.width - W * k) / 2, (c.height - H * k) / 2); g.fillStyle = '#1c2d3b'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#ffd36b'; for (const f of world.food) { g.beginPath(); g.arc(f.x, f.y, 7, 0, 7); g.fill(); } g.textAlign = 'center'; g.font = '20px system-ui';
+  for (const [id, p] of Object.entries(world.players)) { g.fillStyle = +id === me ? '#7be3a4' : '#8fb8ff'; g.beginPath(); g.arc(p.x, p.y, 20 + p.s, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(p.n + '  ' + p.s, p.x, p.y - 28 - p.s); }
+}
+requestAnimationFrame(draw); setInterval(() => { if (document.hidden) step(performance.now()); }, 50);
+
+$('host').disabled = false; say('You play alone.');
+// 6. Whoever comes through an invitation or the lobby list joins right away.
+if (hub.joinCode) await join(hub.joinCode); buttons();
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "games-bilalguvenc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "games.bilalguvenc.com: a free games site with accounts, lobbies, invites, achievements and reviews.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "build": "node tools/build.mjs",
+    "setup": "node tools/setup-sql.mjs",
+    "test": "node --test test/api.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@supabase/auth-js": "^2.121.0",
+    "esbuild": "^0.28.2"
+  }
+}
