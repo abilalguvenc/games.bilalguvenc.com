@@ -15,13 +15,24 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   const near = !inside || family(new URL(origin).hostname) === family(location.hostname);
   el.id = 'overlay'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Friends and lobbies'); document.body.append(el);
   const player = () => me ? { name: me.name, username: me.username, signedIn: true } : { name: 'Guest', username: null, signedIn: false }, tell = m => win()?.postMessage(m, origin);
-  const setRoom = (r, t) => { room = r; ticket = t; changed(r); if (on) drawRoom(); };
+  // Which lobby the player is in. The host's own calls bring the news. A guest talks straight to the host and asks the server nothing any more, so this page asks for them
+  let guest = null, pin = null, watch = 0, turn = 0, seen = 0; const gone = new Set();   // guest = the ticket we came in with, pin = the lobby the game says we are in, gone = tickets that are over
+  const setRoom = (r, t) => { room = r; ticket = t; changed(r, !!t); if (on) drawRoom(); follow(5000); };
+  const look = async (next = 5000) => {
+    const c = pin || room?.code; if (!c || ticket) return; let r = null; const same = () => !ticket && c === (pin || room?.code);
+    try { r = await api('lobby_find', { p_code: c }); } catch (e) { if (!same()) return; if (e.status !== 404) return follow(5000); pin = null; } if (!same() && r) return; if (r && r.game.slug !== g.slug) { pin = null; r = null; } setRoom(r, null); follow(next);
+  };
+  const follow = ms => { clearTimeout(watch); if ((pin || room) && !ticket && (!inside || on)) watch = setTimeout(() => { if (document.hidden) follow(5000); else void look(); }, ms); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) follow(0); });
+  const none = () => { pin = guest = null; if (room) setRoom(null, null); };
 
   async function call(fn, args) {
     if (!MAY.has(fn)) throw Object.assign(new Error('A game may not call ' + fn + '.'), { status: 403 }); const a = {}; for (const [k, v] of Object.entries(args || {})) if (/^p_[a-z]+$/.test(k)) a[k] = v; if (NAMED.has(fn)) a.p_game = g.slug;
-    const r = await api(fn, a);
-    if (fn === 'lobby_open') { open.add(r.ticket); asked.clear(); setRoom(r.lobby, r.ticket); } else if (fn === 'lobby_update') { open.add(a.p_ticket); setRoom(r, a.p_ticket); } else if (fn === 'lobby_join') { open.add(r.ticket); setRoom(r.lobby, null); }
-    else if (fn === 'lobby_leave') { open.delete(a.p_ticket); if (a.p_ticket === ticket) setRoom(null, null); }
+    const t = a.p_ticket, my = ++turn; if (fn === 'lobby_leave') { gone.add(t); if (t === ticket) none(); else if (t === guest) { guest = null; if (!pin) none(); } }
+    let r; try { r = await api(fn, a); } catch (e) { if (e.status === 410 && t) { open.delete(t); gone.add(t); if (t === ticket || (t === guest && !pin)) none(); } throw e; }
+    if (fn === 'lobby_open') { open.add(r.ticket); asked.clear(); pin = guest = null; seen = my; setRoom(r.lobby, r.ticket); } else if (fn === 'lobby_join') { open.add(r.ticket); pin = null; guest = r.ticket; setRoom(r.lobby, null); }
+    else if (fn === 'lobby_update') { if (!gone.has(t)) { open.add(t); if (my > seen) { seen = my; setRoom(r, t); } } }   // answers can overtake each other, the last question counts
+    else if (fn === 'lobby_leave') open.delete(t);
     else if (fn === 'achievement_unlock' && r.new) toast(html`<span class="won">${icon('medal')}<span><b>${r.name}</b><br>${r.about}</span></span>`, { ms: 7000 }); return r;
   }
 
@@ -47,7 +58,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
     if (n.achievements.length) { set('o-got', me ? got + ' of ' + n.achievements.length : String(n.achievements.length)); set('o-medals', html`<ul class="medals">${[...n.achievements].sort((a, b) => !!b.at - !!a.at).map(V.achievement)}</ul>`); }
   };
   const refresh = async (whole = false) => {
-    if (room && !ticket) try { room = await api('lobby_find', { p_code: room.code }); } catch { setRoom(null, null); } if (!on) return; drawRoom();
+    await look(); if (!on) return; drawRoom();
     const say = id => e => set(id, html`<p class="dim">${e.message}</p>`); await Promise.all([drawLobbies().catch(say('o-lobbies')), drawFriends().catch(say('o-friends')), whole && drawGame().catch(e => console.warn(e.message))]);
   };
 
@@ -76,8 +87,9 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   const greet = () => { tell({ games: 'welcome', player: player(), lobby: code, online: connected }); const had = code; code = null; return had; };
   addEventListener('message', async e => {
     if (e.source !== win() || e.origin !== origin || !e.data || typeof e.data !== 'object') return; const d = e.data;
-    if (d.games === 'hello') { if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
+    if (d.games === 'hello') { for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
     else if (d.games === 'overlay' || d.games === 'invite') void show();
+    else if (d.games === 'in') { if (ticket) return; if (!/^[A-Za-z0-9]{4,12}$/.test(d.code || '')) none(); else { pin = d.code; if (room?.code === pin) follow(1200); else void look(1200); } }   // the host tells the server at the same moment, so ask a little later once more
     else if (d.games === 'go' && !inside && /^[A-Za-z0-9]{4,12}$/.test(d.code)) location.href = V.playLink(g.slug, d.code);   // the game cannot change the lobby by itself: start it again with the code
     else if (d.games === 'call') try { tell({ games: 'answer', id: d.id, value: await call(d.fn, d.args) }); } catch (x) { tell({ games: 'answer', id: d.id, error: { message: x.message, status: x.status || 0 } }); }
   });

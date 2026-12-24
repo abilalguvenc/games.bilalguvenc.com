@@ -77,7 +77,9 @@ room.on('guest', async line => {
 
 const room = await hub.join(code, { signalOnly: true });
 const answer = await myNet.answer(await room.line.receive());
-await room.line.send(answer);`)}
+await room.line.send(answer);
+room.close();                                          // the post box, the direct line is there
+hub.inLobby(code);                                     // the site shows it. hub.inLobby(null) when they leave`)}
 
   <h2 id="achievements">Achievements</h2><p>Write them down when you <a href="/publish/">publish the game</a>. Each has a short key, and the game says when it is done:</p>
   ${code(`hub.unlock('first-win');`)}<p>Call it as often as you like, it counts once. It works for signed-in players and does nothing otherwise. Achievements are for fun: whoever knows how can unlock them without playing.</p>

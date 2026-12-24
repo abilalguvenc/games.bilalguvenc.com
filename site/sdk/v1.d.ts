@@ -29,6 +29,7 @@ export interface Hub {
   on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open
   on(name: 'join', fn: (code: string) => void): () => void;             // they pressed Join in the overlay. Without a listener the game starts again with the code
   overlay(): boolean; readonly hasOverlay: boolean;                     // opens it, like Shift and Tab
+  inLobby(code: string | null): void;                                   // only with signalOnly: the lobby this guest is in, null when they leave. The site shows it
   lobbies(o?: { sameVersion?: boolean }): Promise<Lobby[]>; host(o?: HostOptions): Promise<HostRoom>;
   join(code: string, o: { signalOnly: true; name?: string }): Promise<SignalRoom>; join(code: string, o?: { iceServers?: RTCIceServer[]; name?: string }): Promise<GuestRoom>;
   unlock(key: string): Promise<boolean>;

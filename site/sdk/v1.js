@@ -44,7 +44,7 @@
 
   async function init({ game, version = '', name = '', overlay = true } = {}) {
     if (!game) throw new GamesError('GamesSDK.init needs the short name of your game: { game: "my-game" }');
-    const own = events(), w = await knock(game), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map();
+    const own = events(), w = await knock(game), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map(); let here = null;
     const post = m => port.postMessage(m, HOME), now = (ev, ...a) => { if (ev.has(a[0])) ev.say(...a); };   // now: only for somebody who listens already
     // the hidden frame: away, a corner with a short message in it, or the whole picture
     let corner = 0; const look = () => { if (frame) frame.style.cssText = 'all:initial;position:fixed;border:0;margin:0;padding:0;max-width:none;max-height:none;background:none;color-scheme:dark;z-index:2147483647;' + (up ? 'display:block;left:0;top:0;width:100%;height:100%' : corner ? 'display:block;right:0;top:0;width:min(400px,100%);height:' + corner + 'px' : 'display:none'); };
@@ -57,7 +57,7 @@
       if (!port || e.source !== port || e.origin !== HOME || !e.data) return; const d = e.data;
       if (d.games === 'answer') { const q = asked.get(d.id); if (!q) return; asked.delete(d.id); if (d.error) q[1](new GamesError(d.error.message, d.error.status)); else q[0](d.value); }
       else if (d.games === 'player') { player = d.player; own.say('player', player); }
-      else if (d.games === 'welcome' && frame && !linked) { linked = d.online; if (linked) post({ games: 'hello', game }); if (d.player.signedIn) { player = d.player; own.say('player', player); } }
+      else if (d.games === 'welcome' && frame && !linked) { linked = d.online; if (linked) { post({ games: 'hello', game }); if (here) at(here); } if (d.player.signedIn) { player = d.player; own.say('player', player); } }
       else if (d.games === 'overlay') cover(!!d.on);
       else if (d.games === 'frame') { corner = Math.min(600, Math.max(0, +d.h || 0)); look(); if (!corner && !up) back(); }
       else if (d.games === 'lobby') { for (const r of rooms) if (r.room.code === d.lobby.code) { r.room.lobby = d.lobby; now(r.ev, 'update', d.lobby); } }
@@ -69,6 +69,8 @@
     }
     const call = (fn, args) => linked ? new Promise((ok, no) => { asked.set(++nr, [ok, no]); post({ games: 'call', id: nr, fn, args }); }) : rpc(fn, args);
     addEventListener('pagehide', () => { for (const r of open) r.leave(true); });
+    // the site shows which lobby the player is in. A host does not need it, a guest does: after joining, nobody asks the server any more
+    const at = code => { here = code || null; if (linked) post({ games: 'in', code: here }); };
 
     // The post box of one lobby. hear gets every message, gone is called once when the lobby is closed
     const mail = (ticket, hear, gone, every) => {
@@ -149,12 +151,12 @@
       const own = { leave(last) { if (done) return; done = true; box.stop(); (last && !inPortal ? rpc('lobby_leave', { p_ticket: r.ticket }, true) : call('lobby_leave', { p_ticket: r.ticket })).catch(() => {}); } }; open.add(own);
       const leave = () => { own.leave(); open.delete(own); };
       if (signalOnly) return Object.assign(room, { line, close: leave });
-      const l = makePlayer(line, iceServers, (d, p) => ev.say('message', d, p), (p, was) => { if (was) ev.say('closed', new GamesError('The connection to the host is gone.')); });
+      const l = makePlayer(line, iceServers, (d, p) => ev.say('message', d, p), (p, was) => { if (was) { at(null); ev.say('closed', new GamesError('The connection to the host is gone.')); } });
       try {
         const offer = JSON.parse(await line.receive()); if (offer.no) throw new GamesError(offer.no, 409);
         await l.pc.setRemoteDescription(offer); await l.pc.setLocalDescription(await l.pc.createAnswer()); await gathered(l.pc); await line.send(JSON.stringify(l.pc.localDescription)); await within(l.ready, 25000, 'The two computers did not find each other. A VPN or a strict router can be the reason.');
       } catch (e) { l.drop(); leave(); throw e; }
-      done = true; box.stop(); open.delete(own);   // from here on nobody needs the server any more
+      done = true; box.stop(); open.delete(own); at(room.code);   // from here on nobody needs the server any more
       addEventListener('pagehide', l.drop); return Object.assign(room, { host: l.p, send: (d, o) => l.p.send(d, o), close: l.drop });
     }
 
@@ -165,6 +167,8 @@
       host, join,
       // opens the overlay, like Shift and Tab. false = it is not there (yet)
       overlay: () => show(), get hasOverlay() { return linked; },
+      // only with your own network code: which lobby the player is in as a guest, null when they leave it
+      inLobby: code => at(code),
       // true the first time, false if the player had it already or is not signed in. Never throws: a game must not stop because of an achievement
       async unlock(key) { if (!linked || !player.signedIn) return false; try { return (await call('achievement_unlock', { p_game: game, p_key: key })).new; } catch (e) { console.warn('Achievement ' + key + ': ' + e.message); return false; } },
     };
