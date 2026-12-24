@@ -2,7 +2,8 @@
   "site": {
     "url": "https://games.bilalguvenc.com",
     "name": "games.bilalguvenc.com",
-    "github": "https://github.com/abilalguvenc"
+    "github": "https://github.com/abilalguvenc",
+    "mail": "hello@bilalguvenc.com"
   },
   "supabase": {
     "url": "https://zgqxmpuebakvlnpgilda.supabase.co",

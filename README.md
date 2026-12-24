@@ -38,16 +38,6 @@ Without steps 1 to 3 the site works already, only without lobbies, accounts and 
 
    Now there is a page `/admin/` for new games and reports.
 7. **Donations.** Add your links to `config.json`: `"donate": [{ "label": "Ko-fi", "url": "https://ko-fi.com/…" }]`. Until then the support page says that donations are not open yet.
-8. **Lobbies in Last Post.** `integrations/last-post.patch` adds "Open a lobby", joining from the list, and the achievements. Do this last, when the site is online. In the LastPost folder:
-
-   ```sh
-   git apply ../Games/integrations/last-post.patch
-   npm test
-   ```
-
-   The patch fits the LastPost folder of 24 December 2026, with the unfinished feedback form (F8) in it. Commit that work first. From then on the game on the website loads one file from games.bilalguvenc.com at the start, and sends the player's name and the lobby there when somebody opens or joins one. The file `play.html` on your own disk stays as it was.
-
-   Then commit and publish it the way you always do.
 
 ## Add a game
 
@@ -60,13 +50,17 @@ const hub = await GamesSDK.init({ game: 'my-game', version: '1.0' });
 const room = await hub.host({ maxPlayers: 4 });
 room.on('player', p => p.send('hello ' + p.name));
 hub.unlock('first-win');
+hub.on('overlay', open => open ? pause() : resume());   // Shift and Tab
 ```
+
+A game with the SDK also has the overlay: Shift and Tab open friends, lobbies and achievements over it. Inside the site the page around the game draws it. On the game's own address the SDK loads the hidden page `/overlay/`, which answers only to the address the game is registered with. On a subdomain of the same domain the account reaches the game there too, on other domains browsers keep it away and people play as guests.
 
 ## What is where
 
 | Folder | |
 |---|---|
 | `site/` | the pages. `views.js` draws them, in the browser and in the build |
+| `site/overlay.js` | what a running game may ask for, and the overlay over it |
 | `site/sdk/` | the file that games load, and its types |
 | `supabase/migrations/` | tables and the whole API. After a change run `npm run setup` |
 | `catalog/` | the games that are there from the start |

@@ -45,7 +45,8 @@ export const onForm = (form, fn) => form.addEventListener('submit', async e => {
 export let me = null; let game = null; const ears = [];
 export const onMe = fn => { ears.push(fn); };
 export const playing = slug => { game = slug; void beat(); };
-export const signIn = () => { location.href = '/signin/?next=' + encodeURIComponent(location.pathname + location.search); };
+export const signIn = () => { if ($('#overlay')) window.open('/signin/?next=/account/', '_blank'); else location.href = '/signin/?next=' + encodeURIComponent(location.pathname + location.search); };   // a running game is not left for it
+let go = (slug, code) => { location.href = playLink(slug, code); }; export const onJoin = fn => { go = fn; };   // what happens when somebody accepts an invitation
 export const report = async b => { if (!me) return signIn(); const f = await question('Report this', html`<label>What is wrong with it?<textarea name="why" rows="3" maxlength="500" required></textarea></label>`, 'Send', 'go'); if (!f) return; await api('report', { p_kind: b.dataset.kind, p_target: b.dataset.target, p_reason: f.why }); toast('Thank you. Somebody will look at it.'); };
 
 function drawAccount() {
@@ -56,7 +57,7 @@ const shown = new Set(JSON.parse(sessionStorage.getItem('invites') || '[]'));
 function news(box) {
   const b = $('#requests'); if (b) { b.textContent = box.requests || ''; b.hidden = !box.requests; b.title = box.requests + ' friend requests'; }
   for (const i of box.invites) { const k = i.id + i.at; if (shown.has(k)) continue; shown.add(k); sessionStorage.setItem('invites', JSON.stringify([...shown].slice(-50)));
-    toast(html`<b>${i.from.name}</b> invites you to <b>${i.lobby.game.title}</b>`, { ms: 60000, buttons: [['Join', () => { location.href = playLink(i.lobby.game.slug, i.lobby.code); }, 'go'], ['Not now', () => api('invite_clear', { p_id: i.id }).catch(() => {})]] }); }
+    toast(html`<b>${i.from.name}</b> invites you to <b>${i.lobby.game.title}</b>`, { ms: 60000, buttons: [['Join', () => go(i.lobby.game.slug, i.lobby.code), 'go'], ['Not now', () => api('invite_clear', { p_id: i.id }).catch(() => {})]] }); }
 }
 async function beat() { if (!me || document.hidden) return; try { news(await api('beat', game ? { p_game: game } : {})); } catch (e) { console.warn(e.message); } }
 async function chooseName() {
@@ -67,7 +68,7 @@ async function chooseName() {
 export async function loadMe() {
   const s = auth && (await auth.getSession()).data.session, was = me; me = null;
   if (s) try { me = await api('me'); news(me.inbox); } catch (e) { if (e.status === 403) { oops(e); await auth.signOut({ scope: 'local' }); } else oops(e); }
-  drawAccount(); if (me && !me.named && !$('dialog')) void chooseName(); if (!!was !== !!me) for (const f of ears) f(me); return me;
+  drawAccount(); if (me && !me.named && !$('dialog') && !document.body.classList.contains('inside')) void chooseName(); if (!!was !== !!me) for (const f of ears) f(me); return me;
 }
 export const setMe = m => { me = m; drawAccount(); };
 export async function start() {

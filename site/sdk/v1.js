@@ -4,7 +4,10 @@
  *   const hub = await GamesSDK.init({ game: 'my-game', version: '1.0' });
  *
  * Inside games.bilalguvenc.com every call goes through the page around the game, which knows the player. The game never sees a password or a token.
- * On its own address the game talks to the lobby server directly, as a guest. Lobbies work in both places.
+ * On its own address the SDK puts a hidden frame of games.bilalguvenc.com into the game. It does the same as that page if the browser lets it reach the account.
+ * Until it is there, and without it, the game talks to the lobby server directly, as a guest. Lobbies work everywhere.
+ *
+ * Shift and Tab open the overlay over the game: the own lobby, open lobbies, friends, achievements. Turn it off with init({ overlay: false }).
  */
 (() => {
   'use strict';
@@ -24,6 +27,7 @@
   const events = () => {
     const ears = {}, late = {};
     return {
+      has: name => !!(ears[name] && ears[name].length),
       on(name, fn) { (ears[name] ||= []).push(fn); const l = late[name]; if (l) { delete late[name]; queueMicrotask(() => { for (const a of l) fn(...a); }); } return () => { ears[name] = ears[name].filter(f => f !== fn); }; },
       say(name, ...a) { const l = ears[name]; if (l && l.length) for (const f of [...l]) try { f(...a); } catch (e) { console.error(e); } else { const q = late[name] ||= []; if (q.length < 500) q.push(a); } },
     };
@@ -38,15 +42,32 @@
     addEventListener('message', hear); window.parent.postMessage({ games: 'hello', game }, HOME);
   });
 
-  async function init({ game, version = '', name = '' } = {}) {
+  async function init({ game, version = '', name = '', overlay = true } = {}) {
     if (!game) throw new GamesError('GamesSDK.init needs the short name of your game: { game: "my-game" }');
-    const own = events(), w = await knock(game), inPortal = !!w, open = new Set(); let player = w ? w.player : { name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map();
-    if (inPortal) addEventListener('message', e => {
-      if (e.source !== window.parent || e.origin !== HOME || !e.data) return; const d = e.data;
+    const own = events(), w = await knock(game), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map();
+    const post = m => port.postMessage(m, HOME), now = (ev, ...a) => { if (ev.has(a[0])) ev.say(...a); };   // now: only for somebody who listens already
+    // the hidden frame: away, a corner with a short message in it, or the whole picture
+    let corner = 0; const look = () => { if (frame) frame.style.cssText = 'all:initial;position:fixed;border:0;margin:0;padding:0;max-width:none;max-height:none;background:none;color-scheme:dark;z-index:2147483647;' + (up ? 'display:block;left:0;top:0;width:100%;height:100%' : corner ? 'display:block;right:0;top:0;width:min(400px,100%);height:' + corner + 'px' : 'display:none'); };
+    const back = () => { if (frame && document.activeElement === frame) { frame.blur(); window.focus(); } };   // the keys belong to the game again
+    const cover = on => { if (up === on) return; up = on; look(); now(own, 'overlay', on); if (on && document.pointerLockElement) document.exitPointerLock(); if (!on) back(); };
+    // the game hears of it first, so it can stop before it loses the mouse and the keys
+    const show = (what = 'overlay') => { if (!linked) return false; if (frame && document.fullscreenElement && !document.fullscreenElement.contains(frame)) document.exitFullscreen().catch(() => {}); cover(true); if (frame) frame.focus(); post({ games: what }); return true; };
+    if (overlay) addEventListener('keydown', e => { if (e.key !== 'Tab' || !e.shiftKey || e.ctrlKey || e.altKey || !linked) return; e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) show(); }, true);
+    addEventListener('message', e => {
+      if (!port || e.source !== port || e.origin !== HOME || !e.data) return; const d = e.data;
       if (d.games === 'answer') { const q = asked.get(d.id); if (!q) return; asked.delete(d.id); if (d.error) q[1](new GamesError(d.error.message, d.error.status)); else q[0](d.value); }
       else if (d.games === 'player') { player = d.player; own.say('player', player); }
+      else if (d.games === 'welcome' && frame && !linked) { linked = d.online; if (linked) post({ games: 'hello', game }); if (d.player.signedIn) { player = d.player; own.say('player', player); } }
+      else if (d.games === 'overlay') cover(!!d.on);
+      else if (d.games === 'frame') { corner = Math.min(600, Math.max(0, +d.h || 0)); look(); if (!corner && !up) back(); }
+      else if (d.games === 'lobby') { for (const r of rooms) if (r.room.code === d.lobby.code) { r.room.lobby = d.lobby; now(r.ev, 'update', d.lobby); } }
+      else if (d.games === 'join') { back(); if (own.has('join')) own.say('join', d.code); else if (inPortal) post({ games: 'go', code: d.code }); else { const u = new URL(location.href); u.searchParams.set('lobby', d.code); location.href = u.href; } }
     });
-    const call = inPortal ? (fn, args) => new Promise((ok, no) => { asked.set(++nr, [ok, no]); window.parent.postMessage({ games: 'call', id: nr, fn, args }, HOME); }) : rpc;
+    if (!w && overlay && CONFIG.url && /^https?:$/.test(location.protocol) && location.origin !== HOME) {
+      const put = () => { frame = document.createElement('iframe'); frame.title = 'Friends and lobbies'; frame.tabIndex = -1; frame.allow = 'clipboard-write'; frame.src = HOME + '/overlay/?g=' + encodeURIComponent(game); look(); document.body.append(frame); port = frame.contentWindow; setTimeout(() => { if (!linked) { frame.remove(); frame = port = null; } }, 30000); };
+      if (document.body) put(); else addEventListener('DOMContentLoaded', put);
+    }
+    const call = (fn, args) => linked ? new Promise((ok, no) => { asked.set(++nr, [ok, no]); post({ games: 'call', id: nr, fn, args }); }) : rpc(fn, args);
     addEventListener('pagehide', () => { for (const r of open) r.leave(true); });
 
     // The post box of one lobby. hear gets every message, gone is called once when the lobby is closed
@@ -93,8 +114,8 @@
     const base = (r, ev, isHost) => {
       const room = {
         code: r.lobby.code, link: HOME + '/join/?c=' + r.lobby.code, isHost, lobby: r.lobby, on: ev.on,
-        // opens the list of friends in games.bilalguvenc.com. On the game's own address it copies the link
-        async invite() { if (inPortal) { window.parent.postMessage({ games: 'invite', code: room.code }, HOME); return 'opened'; } await navigator.clipboard.writeText(room.link); return 'copied'; },
+        // opens the overlay with the list of friends. Without it, it copies the link
+        async invite() { if (show('invite')) return 'opened'; await navigator.clipboard.writeText(room.link); return 'copied'; },
       }; return room;
     };
 
@@ -111,11 +132,11 @@
         if (m.kind === 'join') { const line = makeLine(m.from, JSON.parse(m.data), t => call('lobby_send', { p_ticket: r.ticket, p_to: m.from, p_data: t })); lines.set(m.from, line); if (signalOnly) ev.say('guest', line); else void dial(line); }
         else { const line = lines.get(m.from); if (!line) return; if (m.kind === 'data') line.put(m.data); else { line.end(new GamesError('This player has left.')); lines.delete(m.from); } }
       }, e => { gone = true; open.delete(own); ev.say('closed', e); }, () => dialing.size || (signalOnly && lines.size && count < max) ? 900 : count >= max ? 15000 : 2000);
-      const own = { leave(last) { if (gone) return; gone = true; box.stop(); (last && !inPortal ? rpc('lobby_leave', { p_ticket: r.ticket }, true) : call('lobby_leave', { p_ticket: r.ticket })).catch(() => {}); } }; open.add(own);
-      Object.defineProperty(room, 'players', { get: () => [...players.values()].map(l => l.p) });
+      const own = { leave(last) { if (gone) return; gone = true; rooms.delete(entry); box.stop(); (last && !inPortal ? rpc('lobby_leave', { p_ticket: r.ticket }, true) : call('lobby_leave', { p_ticket: r.ticket })).catch(() => {}); } }; open.add(own);
+      const entry = { room, ev }; rooms.add(entry); Object.defineProperty(room, 'players', { get: () => [...players.values()].map(l => l.p) });
       return Object.assign(room, {
         send(data, o) { for (const l of players.values()) l.p.send(data, o); },
-        async update({ players: n, maxPlayers: m, state: s, title: t, detail: d, visibility: v } = {}) { if (n !== undefined) count = n; if (m !== undefined) max = m; room.lobby = await call('lobby_update', { p_ticket: r.ticket, p_players: n ?? null, p_max: m ?? null, p_state: s ?? null, p_title: t ?? null, p_detail: d ?? null, p_visibility: v ?? null }); box.soon(); return room.lobby; },
+        async update({ players: n, maxPlayers: m, state: s, title: t, detail: d, visibility: v } = {}) { if (n !== undefined) count = n; if (m !== undefined) max = m; room.lobby = await call('lobby_update', { p_ticket: r.ticket, p_players: n ?? null, p_max: m ?? null, p_state: s ?? null, p_title: t ?? null, p_detail: d ?? null, p_visibility: v ?? null }); box.soon(); if (v && room.lobby.visibility !== v) throw new GamesError('This lobby was opened without an account. Open it again to have it for friends only.', 401); return room.lobby; },
         // takes the lobby off the list. The players stay connected
         closeLobby() { own.leave(); open.delete(own); },
         close() { own.leave(); open.delete(own); for (const l of [...players.values()]) l.drop(); },
@@ -142,8 +163,10 @@
       joinCode: inPortal ? w.lobby : new URLSearchParams(location.search).get('lobby') || null,
       lobbies: async ({ sameVersion = false } = {}) => (await call('lobby_list', { p_game: game })).filter(l => !sameVersion || l.version === version),
       host, join,
+      // opens the overlay, like Shift and Tab. false = it is not there (yet)
+      overlay: () => show(), get hasOverlay() { return linked; },
       // true the first time, false if the player had it already or is not signed in. Never throws: a game must not stop because of an achievement
-      async unlock(key) { if (!inPortal || !player.signedIn) return false; try { return (await call('achievement_unlock', { p_game: game, p_key: key })).new; } catch (e) { console.warn('Achievement ' + key + ': ' + e.message); return false; } },
+      async unlock(key) { if (!linked || !player.signedIn) return false; try { return (await call('achievement_unlock', { p_game: game, p_key: key })).new; } catch (e) { console.warn('Achievement ' + key + ': ' + e.message); return false; } },
     };
   }
   window.GamesSDK = { init, GamesError, version: 1, home: HOME };

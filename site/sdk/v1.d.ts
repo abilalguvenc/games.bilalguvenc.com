@@ -18,15 +18,19 @@ export interface HostRoom extends Room {
   readonly players: Player[]; send(data: Data, o?: SendOptions): void;
   update(o: { players?: number; maxPlayers?: number; state?: Lobby['state']; title?: string; detail?: string; visibility?: Lobby['visibility'] }): Promise<Lobby>;
   closeLobby(): void;
-  on(name: 'player' | 'leave', fn: (p: Player) => void): () => void; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'guest', fn: (line: Line) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void;
+  on(name: 'player' | 'leave', fn: (p: Player) => void): () => void; on(name: 'update', fn: (lobby: Lobby) => void): () => void;   // update: the player changed the lobby in the overlay
+  on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'guest', fn: (line: Line) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void;
 }
 export interface GuestRoom extends Room { host: Player; send(data: Data, o?: SendOptions): boolean; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void }
 export interface SignalRoom extends Room { line: Line; on(name: 'closed', fn: (why: Error) => void): () => void }
 export interface Hub {
   readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean }; readonly joinCode: string | null;
-  on(name: 'player', fn: (p: Hub['player']) => void): () => void;
+  on(name: 'player', fn: (p: Hub['player']) => void): () => void;       // somebody signed in or out. On your own page the account arrives a moment after init
+  on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open
+  on(name: 'join', fn: (code: string) => void): () => void;             // they pressed Join in the overlay. Without a listener the game starts again with the code
+  overlay(): boolean; readonly hasOverlay: boolean;                     // opens it, like Shift and Tab
   lobbies(o?: { sameVersion?: boolean }): Promise<Lobby[]>; host(o?: HostOptions): Promise<HostRoom>;
   join(code: string, o: { signalOnly: true; name?: string }): Promise<SignalRoom>; join(code: string, o?: { iceServers?: RTCIceServer[]; name?: string }): Promise<GuestRoom>;
   unlock(key: string): Promise<boolean>;
 }
-declare global { interface Window { GamesSDK: { init(o: { game: string; version?: string; name?: string }): Promise<Hub>; home: string; version: 1 } } }
+declare global { interface Window { GamesSDK: { init(o: { game: string; version?: string; name?: string; overlay?: boolean }): Promise<Hub>; home: string; version: 1 } } }

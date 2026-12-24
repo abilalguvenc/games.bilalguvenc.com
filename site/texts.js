@@ -14,10 +14,10 @@ export const privacy = c => html`<div class="text"><h1>Privacy</h1>
   <h2>Without an account</h2><p>You can look around and play. Nothing about you is saved. If you open or join a lobby as a guest, the name you typed is shown to the others until the lobby closes. To stop floods, the server keeps a scrambled form of your internet address for about a day.</p>
   <h2>With an account</h2><p>The server keeps your email address or the sign-in service you chose, your name, username and the text about you, your friends and the people you blocked, your favourites, playtime, last played games, achievements, reviews, reports and the games you publish. Your email address is never shown to anybody.</p><p>Everybody can see your name, username, text and reviews. Your games, playtime and achievements are visible to everybody or only to friends, as you choose under <a href="/account/">Account</a>. Friends also see whether you are online and what you are playing.</p>
   <h2>Playing together</h2><p>Players are connected directly, without a server in between. For that, the browsers of the host and of whoever joins the lobby exchange their internet addresses. The browser finds its own address with the help of a public server of Google or Cloudflare. If you do not want strangers to see your address, open lobbies only for friends or play alone.</p>
-  <h2>Games</h2><p>Every game runs on the page of the person who made it, inside a frame. It gets your name and username when you are signed in, never your email address, your password or the key to your account. What a game stores itself is up to its maker.</p>
+  <h2>Games</h2><p>Every game runs on the page of the person who made it, inside a frame. It gets your name and username when you are signed in, never your email address, your password or the key to your account. A game that uses our lobbies loads a small part of this site on its own page too, for the overlay with your friends. If your browser lets it reach your account, the game gets your name there as well, and your playtime counts. What a game stores itself is up to its maker.</p>
   <h2>Cookies</h2><p>There are none, and no ads or statistics from others. Your browser remembers that you are signed in. A trailer from YouTube loads only after you click it.</p>
   <h2>Who else is involved</h2><p>The pages come from GitHub Pages. Accounts and data are stored at Supabase. If you sign in with Google, GitHub or Discord, that service learns that you use this site.</p>
-  <h2>Delete it</h2><p>Under <a href="/account/">Account</a> you can delete your account at any time, with everything that belongs to it. Pictures you uploaded for a game are removed on request. For questions, write to the operator of this site: <a href="${c.site.github}">${c.site.github.replace('https://', '')}</a>.</p></div>`;
+  <h2>Delete it</h2><p>Under <a href="/account/">Account</a> you can delete your account at any time, with everything that belongs to it. Pictures you uploaded for a game are removed on request. For questions, write to the operator of this site: <a href="${c.site.mail ? 'mailto:' + c.site.mail : c.site.github}">${c.site.mail || c.site.github.replace('https://', '')}</a>.</p></div>`;
 
 export const developers = c => { const u = c.site.url, api = c.supabase.url || 'https://YOUR-PROJECT.supabase.co', key = c.supabase.key || 'PUBLISHABLE-KEY'; return html`<div class="text docs"><h1>For developers</h1>
   <p>Your game stays where it is: on GitHub Pages, on your own server, anywhere with https. This site shows it in a frame and gives it players, accounts and a lobby server.</p>
@@ -46,10 +46,19 @@ room.on('message', data => draw(data));
 room.on('closed',  why => alert(why.message));`)}
   <p>Everybody is connected to the host, and the host passes on what the others need. Anything JSON can carry arrives as it was, bytes arrive as a <code>Uint8Array</code>.</p>
 
+  <h2 id="shift-tab">The overlay</h2><p>Shift and Tab open it over your game, inside this site and on your own page: the player's lobby, all open lobbies, friends, invitations and achievements. You do nothing for it. A good game stops while it is open, and lets people join without a restart:</p>
+  ${code(`hub.on('overlay', open => open ? game.pause() : game.resume());
+hub.on('join',    code => startAsGuest(code));         // they pressed Join. Without this the game starts again with the code
+room.on('update', lobby => show(lobby.visibility));    // they changed who can join
+
+hub.overlay();                                         // open it from a button of yours
+GamesSDK.init({ game: 'my-game', overlay: false });    // if your game needs Shift and Tab itself`)}
+  <p>On your own page the SDK loads a hidden frame of this site for it. Browsers do not let that frame reach the account if your page is on another domain. Then people play as guests there, and the overlay offers to open the game here. The name of a signed-in player comes with <code>hub.on('player')</code> a moment after the start.</p>
+
   <h2>Invites</h2><p>Whoever comes through an invitation or the lobby list starts your game with a code. Look for it once at the start:</p>
   ${code(`if (hub.joinCode) startAsGuest(await hub.join(hub.joinCode));
 
-room.invite();   // opens the list of friends. On your own page it copies the link
+room.invite();   // opens the overlay with the friends. Without it, it copies the link
 room.link;       // ${u}/join/?c=ABC123`)}
 
   <h2>Keep the list honest</h2>
@@ -71,7 +80,7 @@ const answer = await myNet.answer(await room.line.receive());
 await room.line.send(answer);`)}
 
   <h2 id="achievements">Achievements</h2><p>Write them down when you <a href="/publish/">publish the game</a>. Each has a short key, and the game says when it is done:</p>
-  ${code(`hub.unlock('first-win');`)}<p>Call it as often as you like, it counts once. It works for signed-in players inside this site and does nothing otherwise. Achievements are for fun: whoever knows how can unlock them without playing.</p>
+  ${code(`hub.unlock('first-win');`)}<p>Call it as often as you like, it counts once. It works for signed-in players and does nothing otherwise. Achievements are for fun: whoever knows how can unlock them without playing.</p>
 
   <h2>Try it before you publish</h2><p>Save your game as a draft with an address like <code>http://localhost:3000</code> and press <b>Test it</b>. Only you see it, and lobbies already work with their code.</p>
 
