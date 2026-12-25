@@ -8,28 +8,7 @@ import { gone } from './pages.js';
 // Browsers keep a page in a frame for some minutes, and two players need the same version. So ask when the game was changed last and make that a part of its address: a new version comes at once, an old one is not loaded again
 const newest = async url => { try { const r = await fetch(url, { method: 'HEAD', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(4000) }), t = Date.parse(r.headers.get('last-modified')); if (r.ok && t) { const u = new URL(url); u.searchParams.set('v', (t / 1000).toString(36)); return u.href; } } catch { /* this server does not say: take it as it is */ } return url; };
 
-// Chrome on an iPhone is late with the new size after a turn, and does not always tell
-const tall = () => document.documentElement.style.setProperty('--tall', innerHeight + 'px'), late = () => { for (const ms of [150, 500, 1200]) setTimeout(tall, ms); };
-// Chrome on an iPhone often keeps the height it had upright after a turn, and paints the rest grey. A new page does not help. Chrome works it out again when a finger scrolls the page: then it puts its bars away and gives us their room too.
-// So the page becomes long, and a sheet asks for a swipe. It has to stay long: Chrome brings the bars back as soon as everything fits. The game is pinned to the glass, so nothing moves. The same stands in glass.ts of Last Post
-const short = () => innerWidth > innerHeight && Math.min(screen.width, screen.height) - innerHeight > 90 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
-const swiping = () => {
-  let sheet = null, t = 0; const away = () => { if (sheet) { sheet.remove(); sheet = null; $('iframe')?.focus(); } }, look = () => { tall(); if (!short()) away(); };
-  const ask = () => {
-    look(); if (sheet || !short()) return; document.documentElement.classList.add('long'); sheet = document.createElement('div'); sheet.id = 'swipe';
-    put(sheet, html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 9h-5v11H9V11H4z"/></svg><b>Swipe up</b><span>Chrome then gives the game the whole screen.</span><button type="button" class="button">Play without it</button>`); sheet.querySelector('button').onclick = away; document.body.append(sheet);
-  }, turned = () => { const my = ++t; for (const ms of [700, 1500]) setTimeout(() => { if (my === t) ask(); }, ms); };
-  addEventListener('resize', look); addEventListener('scroll', () => { for (const ms of [100, 400, 900]) setTimeout(look, ms); }, { passive: true }); matchMedia('(orientation: landscape)').addEventListener('change', turned); turned();
-};
-// #size at the end of the address shows what the browser says about the screen, for a phone nobody here has
-const sizes = () => {
-  const e = document.createElement('pre'); e.id = 'size'; e.style.cssText = 'position:fixed;left:50%;top:0;z-index:99;margin:0;padding:4px 8px;font:12px/1.3 monospace;pointer-events:none'; document.body.append(e);
-  setInterval(() => { const p = document.createElement('i'), px = v => { p.style.cssText = 'position:fixed;visibility:hidden;width:0;height:' + v; return Math.round(p.getBoundingClientRect().height); }; document.body.append(p); const f = $('iframe'), r = f && f.getBoundingClientRect(), v = visualViewport, d = document.documentElement;
-    e.textContent = ['frame ' + (r ? [r.left, r.top, r.width, r.height].map(Math.round) : '-'), 'inner ' + [innerWidth, innerHeight], 'outer ' + [outerWidth, outerHeight], 'visual ' + [v.width, v.height, v.offsetTop].map(Math.round), 'page ' + [d.clientWidth, d.clientHeight, Math.round(scrollY)], 'dvh svh lvh ' + ['100dvh', '100svh', '100lvh'].map(px), 'notch t r b l ' + ['top', 'right', 'bottom', 'left'].map(s => px('env(safe-area-inset-' + s + ',0px)'))].join('\n'); p.remove(); }, 700);
-};
-
 export async function play() {
-  tall(); late(); addEventListener('resize', tall); addEventListener('orientationchange', late); addEventListener('pageshow', late); if (location.hash === '#size') sizes(); if (/iPhone.*CriOS/.test(navigator.userAgent)) swiping();
   const slug = params.get('g') || ''; let g;
   try { g = connected ? await api('game_get', { p_slug: slug }) : (await fetch('/catalog.json').then(r => r.json())).find(x => x.slug === slug); } catch (e) { document.body.classList.remove('playing'); return e.status === 404 ? gone(e.message) : oops(e); } if (!g) { document.body.classList.remove('playing'); return gone('There is no game here.'); }
   const url = new URL(g.url), origin = url.origin; if (!/^https?:$/.test(url.protocol) || origin === location.origin) { document.body.classList.remove('playing'); return gone('This game has no address of its own.'); }
