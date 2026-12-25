@@ -63,6 +63,7 @@ export const game = g => html`<article class="page-game" data-slug="${g.slug}">
     <aside><img class="cover" src="${pic(g.cover)}" alt="" width="640" height="360"><p>${g.tagline}</p>
       <dl><dt>Reviews</dt><dd><a href="#reviews">${score(g)}</a></dd><dt>Players</dt><dd>${seatsText(g)}</dd><dt>Made by</dt><dd>${g.developer}</dd>${g.published_at ? html`<dt>Here since</dt><dd>${day(g.published_at)}</dd>` : ''}${g.needs ? html`<dt>You need</dt><dd>${g.needs}</dd>` : ''}${g.source_url ? html`<dt>Source</dt><dd><a href="${g.source_url}" rel="noopener nofollow ugc" target="_blank">${g.source_url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')}</a></dd>` : ''}</dl>${tags(g.tags)}</aside></div>
   <div class="playbar"><div><h2>Play ${g.title}</h2><p>Free, in your browser. Nothing to install.${g.mic ? ' Your browser asks before the game may use your microphone.' : ''}</p><p id="mine" class="dim">${g.me && g.me.seconds ? html`You have played ${hours(g.me.seconds)}.` : ''}</p></div><button type="button" class="button heart" data-do="favourite" aria-pressed="${g.me && g.me.favourite ? 'true' : 'false'}">${icon('heart')}<span>Favourite</span></button><a class="button go big" href="${playLink(g.slug)}">${icon('play')}Play</a></div>
+  <div id="easyqa"></div>
   <div class="cols"><div>
     ${g.max_players > 1 ? html`<section class="board"><header><h2>Open lobbies</h2></header><div id="lobby-list"><p class="wait">Looking for lobbies</p></div></section>` : ''}
     <section class="about"><h2>About the game</h2>${about(g.about)}</section>

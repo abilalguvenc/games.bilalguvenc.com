@@ -13,15 +13,25 @@ const BEFORE = `
   create schema storage; create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text, type text, body bytea, unique (bucket_id, name)); alter table storage.objects enable row level security;
   grant usage on schema storage to authenticated; grant insert on storage.objects to authenticated;
+  create schema extensions; create type extensions.http_header as (field text, value text); create type extensions.http_request as (method text, uri text, headers extensions.http_header[], content_type text, content text); create type extensions.http_response as (status int, content_type text, headers extensions.http_header[], content text);
+  create function extensions.http_header(text, text) returns extensions.http_header language sql as $$ select row($1, $2)::extensions.http_header $$; create function extensions.http_set_curlopt(text, text) returns boolean language sql as $$ select true $$;
+  create table extensions.answers (uri text, token text, status int, body text, asked int not null default 0, primary key (uri, token));
+  create function extensions.http(q extensions.http_request) returns extensions.http_response language plpgsql as $$ declare r extensions.http_response; begin
+    update extensions.answers set asked = asked + 1 where uri = q.uri and 'Bearer ' || token = q.headers[1].value returning status, null, null, body into r; if not found then r.status := 401; r.content := '{}'; end if; if r.status = 0 then raise exception 'no answer'; end if; return r; end $$;
   alter default privileges in schema public grant execute on functions to anon, authenticated;
 `;
+
+// the internet of the database: it knows one EasyQA project, with this token
+export const TOKEN = 'eqa_pat_local0000000000000000000000000000000000', PROJECT = '00000000-0000-4000-8000-000000000001';
+export const pretend = async (db, token = TOKEN, credential = {}, project = PROJECT) => { const at = 'https://api.easyqa.io/v1', all = { '/me': { user: { email: 'you@studio.example' }, credential: { type: 'pat', scopes: ['projects:read', 'feedback:read', 'crashes:read', 'analytics:read'], projectIds: [project], expiresAt: '2027-12-01T00:00:00Z', ...credential }, memberships: { orgs: [], projects: [{ id: project, name: 'My game', key: 'MG' }] } }, ['/projects/' + project + '/counts']: { newReports: 3, crashGroups: 0 }, ['/projects/' + project + '/analytics/overview']: { sessions: { current: 128 }, players: { current: 41 }, avgSessionMinutes: 22.4, crashFree: { overall: { rate: 0.984 } } } };
+  for (const [k, v] of Object.entries(all)) await db.query('insert into extensions.answers (uri, token, status, body) values ($1, $2, 200, $3) on conflict (uri, token) do update set status = 200, body = excluded.body', [at + k, token, JSON.stringify(v)]); };
 
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 
 export async function createBackend({ dir = null } = {}) {
   const db = dir ? new PGlite(dir) : new PGlite(); await db.waitReady;
   const there = (await db.query("select 1 from pg_namespace where nspname = 'app'")).rows.length > 0;
-  if (!there) { await db.exec(BEFORE); await db.exec(migrations()); await db.exec(seed()); }
+  if (!there) { await db.exec(BEFORE); await db.exec(migrations().replace(/^create extension .*$/gm, '')); if (dir || process.env.DATA === 'memory') await pretend(db); await db.exec(seed()); }
   const key = randomBytes(32), refresh = new Map(), types = new Map();
   for (const f of (await db.query("select p.proname as name, p.proargnames as names, array(select format_type(t, null) from unnest(p.proargtypes) t) as types from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'")).rows) types.set(f.name, Object.fromEntries((f.names || []).slice(0, f.types.length).map((n, i) => [n, f.types[i]])));
 

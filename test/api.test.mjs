@@ -1,7 +1,7 @@
 // The API against the real migration, in a Postgres that lives in memory.   npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackend } from '../tools/local-backend.mjs';
+import { createBackend, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
 
 const B = await createBackend(), { rpc, db } = B;
 const fails = (p, code) => assert.rejects(p, e => { assert.equal(e.code, code, e.code + ' ' + e.message); return true; });
@@ -109,6 +109,19 @@ test('somebody else publishes a game', async () => {
   await fails(rpc(eve, 'admin_game', { p_slug: g.slug, p_status: 'published' }), 'PT403'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); assert.equal((await rpc(null, 'games_list')).length, 2);
   assert.equal((await rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, tagline: 'Grow more' } })).status, 'published', 'words may change'); assert.equal((await rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, url: 'https://other.example.com/' } })).status, 'pending', 'a new address is looked at again');
   await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); await fails(rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, url: 'http://localhost:3000/' } }), 'PT400'); assert.equal((await rpc(eve, 'game_save', { p_slug: 'cicek-co-2', p_data: { ...d, url: 'http://localhost:3000/' } })).status, 'draft'); await fails(rpc(eve, 'beat', { p_game: 'last-post' }).then(() => rpc(eve, 'review_save', { p_slug: g.slug, p_up: true })), 'PT403');
+});
+
+test('a game is linked to EasyQA, and only its owner sees it', async () => {
+  const mine = { p_slug: 'last-post' }, ask = (id, t) => rpc(id, 'easyqa_link', { ...mine, p_token: t }), tok = n => 'eqa_pat_' + n.repeat(36), was = (await db.query("select owner from app.games where slug = 'last-post'")).rows[0].owner; await db.query("update app.games set owner = $1 where slug = 'last-post'", [ann]);
+  assert.deepEqual(await rpc(ann, 'easyqa_get', mine), { linked: false }); for (const id of [bob, boss]) await fails(rpc(id, 'easyqa_get', mine), 'PT404'); await fails(rpc(null, 'easyqa_get', mine), '42501');
+  await fails(ask(ann, 'eqa_ik_' + 'a'.repeat(36)), 'PT400'); await fails(ask(ann, tok('x')), 'PT400');
+  await pretend(db, tok('a'), { projectIds: null }); await fails(ask(ann, tok('a')), 'PT400'); await pretend(db, tok('b'), { projectIds: [PROJECT, ann] }); await fails(ask(ann, tok('b')), 'PT400'); await pretend(db, tok('c'), { scopes: ['projects:read', 'feedback:write'] }); await fails(ask(ann, tok('c')), 'PT400');
+  await pretend(db); await fails(ask(bob, TOKEN), 'PT404'); const l = await ask(ann, ' ' + TOKEN + ' '); assert.equal(l.linked, true); assert.equal(l.project, PROJECT); assert.equal(l.name, 'My game'); assert.equal(l.account, 'you@studio.example'); assert.deepEqual(l.stats, { reports: 3, crashes: 0, sessions: 128, players: 41, minutes: 22.4, crash_free: 0.984 });
+  for (const v of [l, await rpc(ann, 'easyqa_get', mine), await rpc(ann, 'my_games'), await rpc(null, 'game_get', mine), await rpc(ann, 'game_get', mine)]) assert.ok(!JSON.stringify(v).includes('eqa_pat_'), 'the token never comes back'); assert.ok(!JSON.stringify(await rpc(null, 'game_get', mine)).includes('studio.example'));
+  assert.equal((await db.query("select asked from extensions.answers where uri like '%/counts' and token = $1", [TOKEN])).rows[0].asked, 1, 'not asked again within five minutes');
+  const old = () => db.query("update app.easyqa set stats_at = now() - interval '6 minutes'"), says = n => db.query('update extensions.answers set status = $1 where token = $2', [n, TOKEN]); await old(); await says(0); let s = await rpc(ann, 'easyqa_get', mine); assert.equal(s.state, 'silent'); assert.equal(s.stats.reports, 3, 'the last numbers stay'); await says(401); s = await rpc(ann, 'easyqa_get', mine); assert.equal(s.state, 'refused');
+  await db.query("update app.games set owner = $1 where slug = 'last-post'", [bob]); assert.deepEqual(await rpc(bob, 'easyqa_get', mine), { linked: false }, 'a new owner does not get the link of the old one'); await db.query("update app.games set owner = $1 where slug = 'last-post'", [ann]);
+  await rpc(ann, 'easyqa_unlink', mine); assert.equal((await db.query('select count(*)::int as n from app.easyqa')).rows[0].n, 0); await db.query("update app.games set owner = $1 where slug = 'last-post'", [was]);
 });
 
 test('pictures go into the own folder only', async () => {

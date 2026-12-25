@@ -56,6 +56,12 @@ hub.on('mute', muted => volume(muted ? 0 : 1));         // puts a mute button in
 
 A game with the SDK also has the overlay: Shift and Tab open friends, lobbies and achievements over it. Inside the site the page around the game draws it. On the game's own address the SDK loads the hidden page `/overlay/`, which answers only to the address the game is registered with. On a subdomain of the same domain the account reaches the game there too, on other domains browsers keep it away and people play as guests.
 
+## Link a game with EasyQA
+
+The owner of a game sees a box **EasyQA** on the page of the game and under Your games: new feedback, crashes, sessions and players, and one click opens the project. Every game has its own link, so each can belong to another EasyQA account. The link is an access token that can only read one project. It stays in the database, which asks `api.easyqa.io` itself (extension `http`) and keeps the numbers for five minutes. On your computer the stand-in knows one token, `TOKEN` in `tools/local-backend.mjs`.
+
+A database from before this needs `supabase/migrations/20261225000000_easyqa.sql` once in the SQL editor. Without it the box does not appear.
+
 ## What is where
 
 | Folder | |
