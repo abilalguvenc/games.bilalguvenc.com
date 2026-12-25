@@ -1,7 +1,7 @@
 // Everything the pages do in the browser, one function for each address.
 import { ago, count, html, icon } from './html.js';
 import * as V from './views.js';
-import { easyqa } from './easyqa.js';
+import { easyqa, easyqaAccounts } from './easyqa.js';
 import { $, $$, act, api, auth, CONFIG, connected, me, onForm, onMe, oops, params, put, question, report, setMe, signIn, toast, upload } from './core.js';
 
 const main = $('main'), offline = V.nothing('The lobby server is not connected yet', 'You can play every game. Lobbies, accounts and reviews start as soon as the server is there.');
@@ -74,9 +74,9 @@ export async function profile() {
 export async function account() {
   if (!members('Account', 'Sign in to change your name and settings.')) return;
   put(main, html`<h1>Account</h1><form id="who"><label>Name<input name="name" value="${me.name}" maxlength="24" required></label><label>Username<input name="user" value="${me.username}" pattern="[a-zA-Z0-9_]{3,20}" maxlength="20" required autocapitalize="off" spellcheck="false"><small>Friends find you with it.</small></label><label>About you<textarea name="bio" rows="3" maxlength="300">${me.bio}</textarea></label><label>Who sees your games, playtime and achievements<select name="show"><option value="everyone">Everyone</option><option value="friends" ${me.show_to === 'friends' ? html`selected` : ''}>Only friends</option></select></label><p class="error" role="alert"></p><div class="row"><button class="button go">Save</button></div></form>
-    <section class="two"><div><h2>Your games</h2><p>Put a game on this site or change one you made.</p><a class="button" href="/publish/">Publish a game</a>${me.admin ? html` <a class="button" href="/admin/">Admin</a>` : ''}</div><div><h2>Leave</h2><div class="row"><button type="button" class="button" data-do="out">Sign out</button><button type="button" class="button bad" data-do="delete">Delete account</button></div></div></section>
+    <section class="two"><div><h2>Your games</h2><p>Put a game on this site or change one you made.</p><a class="button" href="/publish/">Publish a game</a>${me.admin ? html` <a class="button" href="/admin/">Admin</a>` : ''}</div><div><h2>Leave</h2><div class="row"><button type="button" class="button" data-do="out">Sign out</button><button type="button" class="button bad" data-do="delete">Delete account</button></div></div></section><section id="easyqa"></section>
     <form id="pass" ${params.has('reset') ? '' : html`hidden`}><h2>New password</h2><label>Password<input type="password" name="pass" minlength="8" autocomplete="new-password" required></label><p class="error" role="alert"></p><button class="button go">Save password</button></form>`);
-  onForm($('#who'), async f => { setMe(await api('me_update', { p_name: f.name, p_username: f.user, p_bio: f.bio, p_show_to: f.show })); toast('Saved.'); }); onForm($('#pass'), async f => { const { error } = await auth.updateUser({ password: f.pass }); if (error) throw error; toast('Your password is changed.'); $('#pass').hidden = true; });
+  void easyqaAccounts($('#easyqa')); onForm($('#who'), async f => { setMe(await api('me_update', { p_name: f.name, p_username: f.user, p_bio: f.bio, p_show_to: f.show })); toast('Saved.'); }); onForm($('#pass'), async f => { const { error } = await auth.updateUser({ password: f.pass }); if (error) throw error; toast('Your password is changed.'); $('#pass').hidden = true; });
   act(main, { out: async () => { await auth.signOut(); location.href = '/'; }, delete: async () => { const f = await question('Delete your account?', html`<p>Your profile, friends, playtime, achievements and reviews are deleted for good. Games you published are taken off the site.</p><label>Type your username to go on<input name="user" required pattern="${me.username}" autocomplete="off"></label>`, 'Delete for good', 'bad'); if (!f || f.user !== me.username) return; await api('account_delete'); await auth.signOut({ scope: 'local' }); location.href = '/'; } });
 }
 

@@ -56,11 +56,13 @@ hub.on('mute', muted => volume(muted ? 0 : 1));         // puts a mute button in
 
 A game with the SDK also has the overlay: Shift and Tab open friends, lobbies and achievements over it. Inside the site the page around the game draws it. On the game's own address the SDK loads the hidden page `/overlay/`, which answers only to the address the game is registered with. On a subdomain of the same domain the account reaches the game there too, on other domains browsers keep it away and people play as guests.
 
-## Link a game with EasyQA
+## Link an account with EasyQA
 
-The owner of a game sees a box **EasyQA** on the page of the game and under Your games: new feedback, crashes, sessions and players, and one click opens the project. Every game has its own link, so each can belong to another EasyQA account. The link is an access token that can only read one project. It stays in the database, which asks `api.easyqa.io` itself (extension `http`) and keeps the numbers for five minutes. On your computer the stand-in knows one token, `TOKEN` in `tools/local-backend.mjs`.
+Somebody who publishes a game can link their account with EasyQA, under Account or on the page of the game. The button leads to `app.easyqa.io/authorize`, which shows what this site may read; after Allow the browser comes back to `/easyqa/`. A game and a project with the same name are connected at once, for the others the owner picks the project on the page of the game. An account can be linked with several EasyQA accounts, for example one of a company.
 
-A database from before this needs `supabase/migrations/20261225000000_easyqa.sql` once in the SQL editor. Without it the box does not appear.
+It is OAuth with PKCE. EasyQA knows this site by its name and the address `https://games.bilalguvenc.com/easyqa/`, both stand in its code (`packages/shared/src/schemas/s1/connections.ts`). The database talks to `api.easyqa.io` itself (extension `http`), so the access never reaches a browser, and it keeps the numbers for five minutes. On your computer nobody can press Allow for `localhost`, the tests stand in for EasyQA.
+
+A database from before this needs the files `20261225000000_easyqa.sql` and `20261226000000_easyqa_account.sql` from `supabase/migrations`, once each and in this order.
 
 ## What is where
 

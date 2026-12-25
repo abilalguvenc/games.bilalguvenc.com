@@ -10,7 +10,7 @@ export const put = (el, h) => { if (el) el.innerHTML = String(h); };
 export const params = new URLSearchParams(location.search);
 
 export class ApiError extends Error { constructor(m, status) { super(m); this.status = status; } }
-export const auth = connected ? new AuthClient({ url: CONFIG.supabase.url + '/auth/v1', headers: { apikey: CONFIG.supabase.key }, storageKey: 'games-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' }) : null;
+export const auth = connected ? new AuthClient({ url: CONFIG.supabase.url + '/auth/v1', headers: { apikey: CONFIG.supabase.key }, storageKey: 'games-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: location.pathname !== '/easyqa/' /* the code there is for EasyQA */, flowType: 'pkce' }) : null;
 const bearer = async () => { const s = auth && (await auth.getSession()).data.session; return s ? { authorization: 'Bearer ' + s.access_token } : {}; };
 export async function api(fn, args = {}) {
   if (!connected) throw new ApiError('The server of this site is not connected yet.', 0);

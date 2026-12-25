@@ -17,14 +17,15 @@ const BEFORE = `
   create function extensions.http_header(text, text) returns extensions.http_header language sql as $$ select row($1, $2)::extensions.http_header $$; create function extensions.http_set_curlopt(text, text) returns boolean language sql as $$ select true $$;
   create table extensions.answers (uri text, token text, status int, body text, asked int not null default 0, primary key (uri, token));
   create function extensions.http(q extensions.http_request) returns extensions.http_response language plpgsql as $$ declare r extensions.http_response; begin
-    update extensions.answers set asked = asked + 1 where uri = q.uri and 'Bearer ' || token = q.headers[1].value returning status, null, null, body into r; if not found then r.status := 401; r.content := '{}'; end if; if r.status = 0 then raise exception 'no answer'; end if; return r; end $$;
+    update extensions.answers set asked = asked + 1 where uri = q.uri and token = coalesce(substr(q.headers[1].value, 8), q.content::jsonb ->> 'code', q.content::jsonb ->> 'token') returning status, null, null, body into r; if not found then r.status := 401; r.content := '{}'; end if; if r.status = 0 then raise exception 'no answer'; end if; return r; end $$;
   alter default privileges in schema public grant execute on functions to anon, authenticated;
 `;
 
-// the internet of the database: it knows one EasyQA project, with this token
-export const TOKEN = 'eqa_pat_local0000000000000000000000000000000000', PROJECT = '00000000-0000-4000-8000-000000000001';
-export const pretend = async (db, token = TOKEN, credential = {}, project = PROJECT) => { const at = 'https://api.easyqa.io/v1', all = { '/me': { user: { email: 'you@studio.example' }, credential: { type: 'pat', scopes: ['projects:read', 'feedback:read', 'crashes:read', 'analytics:read'], projectIds: [project], expiresAt: '2027-12-01T00:00:00Z', ...credential }, memberships: { orgs: [], projects: [{ id: project, name: 'My game', key: 'MG' }] } }, ['/projects/' + project + '/counts']: { newReports: 3, crashGroups: 0 }, ['/projects/' + project + '/analytics/overview']: { sessions: { current: 128 }, players: { current: 41 }, avgSessionMinutes: 22.4, crashFree: { overall: { rate: 0.984 } } } };
-  for (const [k, v] of Object.entries(all)) await db.query('insert into extensions.answers (uri, token, status, body) values ($1, $2, 200, $3) on conflict (uri, token) do update set status = 200, body = excluded.body', [at + k, token, JSON.stringify(v)]); };
+// the internet of the database: EasyQA with one account and one project. TOKEN is what the code CODE is good for
+export const TOKEN = 'eqa_pat_local0000000000000000000000000000000000', CODE = 'code-local', PROJECT = '00000000-0000-4000-8000-000000000001';
+export const pretend = async (db, { token = TOKEN, code = CODE, email = 'you@studio.example', project = PROJECT, name = 'My game' } = {}) => { const at = 'https://api.easyqa.io/v1', put = (uri, key, body, status = 200) => db.query('insert into extensions.answers (uri, token, status, body) values ($1, $2, $3, $4) on conflict (uri, token) do update set status = excluded.status, body = excluded.body', [at + uri, key, status, JSON.stringify(body)]);
+  await put('/connections/token', code, { token, scopes: ['projects:read', 'feedback:read', 'crashes:read', 'analytics:read'], expiresAt: '2027-12-26T00:00:00Z', user: { email } }); await put('/connections/revoke', token, null, 204);
+  await put('/me', token, { user: { email }, memberships: { orgs: [], projects: [{ id: project, name, key: 'MG' }, { id: project.replace(/.$/, '9'), name: 'Another project', key: 'AP' }] } }); await put('/projects/' + project + '/counts', token, { newReports: 3, crashGroups: 0 }); await put('/projects/' + project + '/analytics/overview', token, { sessions: { current: 128 }, players: { current: 41 }, avgSessionMinutes: 22.4, crashFree: { overall: { rate: 0.984 } } }); };
 
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 

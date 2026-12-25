@@ -1,7 +1,8 @@
 // The API against the real migration, in a Postgres that lives in memory.   npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackend, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
+import { createHash } from 'node:crypto';
+import { CODE, createBackend, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
 
 const B = await createBackend(), { rpc, db } = B;
 const fails = (p, code) => assert.rejects(p, e => { assert.equal(e.code, code, e.code + ' ' + e.message); return true; });
@@ -111,17 +112,33 @@ test('somebody else publishes a game', async () => {
   await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); await fails(rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, url: 'http://localhost:3000/' } }), 'PT400'); assert.equal((await rpc(eve, 'game_save', { p_slug: 'cicek-co-2', p_data: { ...d, url: 'http://localhost:3000/' } })).status, 'draft'); await fails(rpc(eve, 'beat', { p_game: 'last-post' }).then(() => rpc(eve, 'review_save', { p_slug: g.slug, p_up: true })), 'PT403');
 });
 
-test('a game is linked to EasyQA, and only its owner sees it', async () => {
-  const mine = { p_slug: 'last-post' }, ask = (id, t) => rpc(id, 'easyqa_link', { ...mine, p_token: t }), tok = n => 'eqa_pat_' + n.repeat(36), was = (await db.query("select owner from app.games where slug = 'last-post'")).rows[0].owner; await db.query("update app.games set owner = $1 where slug = 'last-post'", [ann]);
-  assert.deepEqual(await rpc(ann, 'easyqa_get', mine), { linked: false }); for (const id of [bob, boss]) await fails(rpc(id, 'easyqa_get', mine), 'PT404'); await fails(rpc(null, 'easyqa_get', mine), '42501');
-  await fails(ask(ann, 'eqa_ik_' + 'a'.repeat(36)), 'PT400'); await fails(ask(ann, tok('x')), 'PT400');
-  await pretend(db, tok('a'), { projectIds: null }); await fails(ask(ann, tok('a')), 'PT400'); await pretend(db, tok('b'), { projectIds: [PROJECT, ann] }); await fails(ask(ann, tok('b')), 'PT400'); await pretend(db, tok('c'), { scopes: ['projects:read', 'feedback:write'] }); await fails(ask(ann, tok('c')), 'PT400');
-  await pretend(db); await fails(ask(bob, TOKEN), 'PT404'); const l = await ask(ann, ' ' + TOKEN + ' '); assert.equal(l.linked, true); assert.equal(l.project, PROJECT); assert.equal(l.name, 'My game'); assert.equal(l.account, 'you@studio.example'); assert.deepEqual(l.stats, { reports: 3, crashes: 0, sessions: 128, players: 41, minutes: 22.4, crash_free: 0.984 });
-  for (const v of [l, await rpc(ann, 'easyqa_get', mine), await rpc(ann, 'my_games'), await rpc(null, 'game_get', mine), await rpc(ann, 'game_get', mine)]) assert.ok(!JSON.stringify(v).includes('eqa_pat_'), 'the token never comes back'); assert.ok(!JSON.stringify(await rpc(null, 'game_get', mine)).includes('studio.example'));
-  assert.equal((await db.query("select asked from extensions.answers where uri like '%/counts' and token = $1", [TOKEN])).rows[0].asked, 1, 'not asked again within five minutes');
-  const old = () => db.query("update app.easyqa set stats_at = now() - interval '6 minutes'"), says = n => db.query('update extensions.answers set status = $1 where token = $2', [n, TOKEN]); await old(); await says(0); let s = await rpc(ann, 'easyqa_get', mine); assert.equal(s.state, 'silent'); assert.equal(s.stats.reports, 3, 'the last numbers stay'); await says(401); s = await rpc(ann, 'easyqa_get', mine); assert.equal(s.state, 'refused');
-  await db.query("update app.games set owner = $1 where slug = 'last-post'", [bob]); assert.deepEqual(await rpc(bob, 'easyqa_get', mine), { linked: false }, 'a new owner does not get the link of the old one'); await db.query("update app.games set owner = $1 where slug = 'last-post'", [ann]);
-  await rpc(ann, 'easyqa_unlink', mine); assert.equal((await db.query('select count(*)::int as n from app.easyqa')).rows[0].n, 0); await db.query("update app.games set owner = $1 where slug = 'last-post'", [was]);
+test('an account is linked with EasyQA, and a game with its project', async () => {
+  const mine = { p_slug: 'last-post' }, was = (await db.query("select owner from app.games where slug = 'last-post'")).rows[0].owner, own = id => db.query("update app.games set owner = $1 where slug = 'last-post'", [id]), asked = async (uri, token) => (await db.query('select asked from extensions.answers where uri like $1 and token = $2', ['%' + uri, token])).rows[0].asked;
+  for (const f of ['easyqa_start', 'easyqa_accounts', 'easyqa_projects']) await fails(rpc(null, f), '42501'); await own(null); await fails(rpc(ann, 'easyqa_start'), 'PT403'); await own(ann);
+  const leave = async id => { const u = new URL((await rpc(id, 'easyqa_start')).url), q = Object.fromEntries(u.searchParams); assert.equal(u.origin + u.pathname, 'https://app.easyqa.io/authorize'); assert.equal(q.client_id, 'games.bilalguvenc.com'); assert.equal(q.redirect_uri, 'https://games.bilalguvenc.com/easyqa/'); assert.match(q.state, /^[A-Za-z0-9_-]{16,200}$/); assert.match(q.code_challenge, /^[A-Za-z0-9_-]{43}$/); const v = (await db.query('select verifier from app.easyqa_visits where state = $1', [q.state])).rows[0].verifier; assert.match(v, /^[A-Za-z0-9._~-]{43,128}$/); assert.equal(createHash('sha256').update(v).digest('base64url'), q.code_challenge); return q.state; };
+  const back = (id, state, code = CODE) => rpc(id, 'easyqa_finish', { p_code: code, p_state: state });
+  assert.deepEqual(await rpc(ann, 'easyqa_get', mine), { linked: false, accounts: 0 }); for (const id of [bob, boss]) await fails(rpc(id, 'easyqa_get', mine), 'PT404');
+
+  // only the one who left comes back, once
+  await pretend(db, { name: 'LAST POST' }); let s = await leave(ann); await fails(back(eve, s), 'PT400'); await fails(back(ann, 'made-up-state-000000'), 'PT400'); await fails(back(ann, s, 'wrong'), 'PT502');
+  const r = await back(ann, s); assert.equal(r.email, 'you@studio.example'); assert.deepEqual(r.games, ['Last Post'], 'the same name, whatever the case'); await fails(back(ann, s), 'PT400'); await db.query("update app.easyqa_visits set at = now() - interval '2 hours'");
+  s = await leave(ann); await db.query("update app.easyqa_visits set at = now() - interval '61 minutes'"); await fails(back(ann, s), 'PT400');
+  const g = await rpc(ann, 'easyqa_get', mine); assert.equal(g.linked, true); assert.equal(g.project, PROJECT); assert.equal(g.account, 'you@studio.example'); assert.deepEqual(g.stats, { reports: 3, crashes: 0, sessions: 128, players: 41, minutes: 22.4, crash_free: 0.984 }); await rpc(ann, 'easyqa_get', mine); assert.equal(await asked('/counts', TOKEN), 1, 'not asked again within five minutes');
+
+  // a second account, for another project
+  const t2 = 'eqa_pat_' + 'b'.repeat(36), p2 = PROJECT.replace(/1$/, '2'); await pretend(db, { token: t2, code: 'two', email: 'me@company.example', project: p2, name: 'Company game' }); assert.deepEqual((await back(ann, await leave(ann), 'two')).games, []); const list = await rpc(ann, 'easyqa_accounts'); assert.deepEqual(list.map(a => [a.email, a.games]), [['you@studio.example', ['Last Post']], ['me@company.example', []]]);
+  const all = await rpc(ann, 'easyqa_projects'); assert.deepEqual(all.projects.map(p => p.name), ['Another project', 'LAST POST', 'Another project', 'Company game']); assert.deepEqual(all.missing, []); const pick = (id, a, p) => rpc(id, 'easyqa_pick', { ...mine, p_account: a, p_project: p });
+  await fails(pick(ann, list[0].id, p2), 'PT400'); await own(bob); await fails(pick(bob, list[1].id, p2), 'PT404'); assert.deepEqual(await rpc(bob, 'easyqa_get', mine), { linked: false, accounts: 0 }, 'a new owner does not get the link of the old one'); await own(ann); const c = await pick(ann, list[1].id, p2); assert.equal(c.name, 'Company game'); assert.equal(c.account, 'me@company.example');
+  for (const v of [r, g, c, list, all, await rpc(ann, 'my_games'), await rpc(ann, 'game_get', mine)]) assert.ok(!JSON.stringify(v).includes('eqa_pat_'), 'the token never comes back'); assert.ok(!JSON.stringify(await rpc(null, 'game_get', mine)).includes('company.example'));
+
+  // no answer, ended there, project closed
+  const says = async n => { await db.query("update app.easyqa set stats_at = now() - interval '6 minutes'"); await db.query("update extensions.answers set status = $1 where token = $2 and uri like '%/v1/%' and uri not like '%connections%'", [n, t2]); return rpc(ann, 'easyqa_get', mine); }; let x = await says(0); assert.equal(x.state, 'silent'); assert.equal(x.stats.reports, 3, 'the last numbers stay'); assert.deepEqual((await rpc(ann, 'easyqa_projects')).missing, ['me@company.example']); assert.equal((await says(401)).state, 'refused'); assert.equal((await says(404)).state, 'closed');
+  // linked again: the new token takes over, the old one is ended, the game keeps its project
+  const t3 = 'eqa_pat_' + 'c'.repeat(36); await pretend(db, { token: t3, code: 'three', email: 'me@company.example', project: p2, name: 'Company game' }); await back(ann, await leave(ann), 'three'); assert.equal(await asked('/connections/revoke', t2), 1); x = await rpc(ann, 'easyqa_get', mine); assert.equal(x.state, 'ok'); assert.equal(x.project, p2); assert.equal((await rpc(ann, 'easyqa_accounts')).length, 2);
+
+  await rpc(ann, 'easyqa_unlink', mine); assert.deepEqual(await rpc(ann, 'easyqa_get', mine), { linked: false, accounts: 2 }); await fails(rpc(bob, 'easyqa_leave', { p_account: list[0].id }), 'PT404'); assert.deepEqual(await rpc(ann, 'easyqa_leave', { p_account: list[0].id }), { told: true }); assert.equal(await asked('/connections/revoke', TOKEN), 1);
+  await db.query("update extensions.answers set status = 0 where token = $1", [t3]); assert.deepEqual(await rpc(ann, 'easyqa_leave', { p_account: list[1].id }), { told: false }, 'gone here also when EasyQA is silent'); assert.deepEqual(await rpc(ann, 'easyqa_accounts'), []); await own(was);
+  for (const role of ['anon', 'authenticated']) for (const t of ['easyqa', 'easyqa_accounts', 'easyqa_visits']) await assert.rejects(db.transaction(async tx => { await tx.exec('set local role ' + role); await tx.query('select * from app.' + t); }), /permission denied/);
 });
 
 test('pictures go into the own folder only', async () => {
