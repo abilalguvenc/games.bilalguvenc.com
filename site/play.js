@@ -22,5 +22,7 @@ export async function play() {
   const overlay = serve({ g, sound, win: () => f.contentWindow, origin, code: params.get('lobby'), frame: f, changed: (r, mine) => put($('#room'), r ? html`<span class="by">Lobby</span><b>${r.code}</b>${mine ? '' : html`<span class="by">hosted by ${r.host.name}</span>`}${V.seats(r.players, r.max_players)}` : '') });
   act($('main'), { overlay: () => overlay.show(), mute: () => { keepMute(!muted); sound(); f.focus(); }, full: async () => { const d = document.documentElement; await (d.requestFullscreen ? d.requestFullscreen({ navigationUI: 'hide' }) : d.webkitRequestFullscreen()); f.focus(); } });
   if (!document.fullscreenEnabled && !document.webkitFullscreenEnabled) $('[data-do=full]').hidden = true;   // an iPhone has no full screen for pages. Held sideways, a phone hides the bar anyway, see style.css
+  // Chrome on an iPhone can be late with the new height after a turn
+  const tall = () => document.documentElement.style.setProperty('--tall', innerHeight + 'px'); tall(); addEventListener('resize', tall); addEventListener('orientationchange', () => setTimeout(tall, 600));
   onMe(hint); hint(); f.onload = () => { if ($('#overlay').hidden) f.focus(); }; f.src = await newest(g.url); $('#frame').append(f);
 }
