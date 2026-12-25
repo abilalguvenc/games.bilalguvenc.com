@@ -10,15 +10,16 @@ const newest = async url => { try { const r = await fetch(url, { method: 'HEAD',
 
 // Chrome on an iPhone is late with the new size after a turn, and does not always tell
 const tall = () => document.documentElement.style.setProperty('--tall', innerHeight + 'px'), late = () => { for (const ms of [150, 500, 1200]) setTimeout(tall, ms); };
-// Chrome on an iPhone often keeps the height it had upright after a turn, and paints the rest grey. It only works it out again for a new page, a change of the viewport tag or a scroll by hand.
-// So: change the tag and change it back. If that was not enough, load the page again, or offer it when somebody is playing already. The same stands in glass.ts of Last Post
-const short = () => innerWidth > innerHeight && Math.min(screen.width, screen.height) - innerHeight > 90 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''), nap = ms => new Promise(r => setTimeout(r, ms));
-let turns = 0, offer = null; const again = () => { try { sessionStorage.setItem('turned', Date.now()); } catch { return; } location.reload(); };
-const heal = async () => {
-  const my = ++turns, tag = $('meta[name=viewport]'); await nap(500); if (my !== turns) return;
-  tag.content = 'width=device-width, initial-scale=1'; await nap(120); tag.content = 'width=device-width, initial-scale=1, viewport-fit=cover'; await nap(500); tall(); await nap(500); tall(); if (!short()) { offer?.remove(); offer = null; return; } if (my !== turns) return;
-  let last = 0; try { last = +sessionStorage.getItem('turned') || 0; } catch { /* then it only offers */ } if (Date.now() - last > 20000 && navigator.userActivation && !navigator.userActivation.hasBeenActive) return again();   // nobody has touched the game yet
-  if (offer) return; const b = offer = document.createElement('button'); b.type = 'button'; b.id = 'cut'; b.className = 'button go'; b.textContent = 'Picture cut off? Tap to load the game again'; b.onclick = again; document.body.append(b); await nap(15000); b.remove(); if (offer === b) offer = null;
+// Chrome on an iPhone often keeps the height it had upright after a turn, and paints the rest grey. A new page does not help. Chrome works it out again when a finger scrolls the page: then it puts its bars away and gives us their room too.
+// So the page becomes long, and a sheet asks for a swipe. It has to stay long: Chrome brings the bars back as soon as everything fits. The game is pinned to the glass, so nothing moves. The same stands in glass.ts of Last Post
+const short = () => innerWidth > innerHeight && Math.min(screen.width, screen.height) - innerHeight > 90 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
+const swiping = () => {
+  let sheet = null, t = 0; const away = () => { if (sheet) { sheet.remove(); sheet = null; $('iframe')?.focus(); } }, look = () => { tall(); if (!short()) away(); };
+  const ask = () => {
+    look(); if (sheet || !short()) return; document.documentElement.classList.add('long'); sheet = document.createElement('div'); sheet.id = 'swipe';
+    put(sheet, html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 9h-5v11H9V11H4z"/></svg><b>Swipe up</b><span>Chrome then gives the game the whole screen.</span><button type="button" class="button">Play without it</button>`); sheet.querySelector('button').onclick = away; document.body.append(sheet);
+  }, turned = () => { const my = ++t; for (const ms of [700, 1500]) setTimeout(() => { if (my === t) ask(); }, ms); };
+  addEventListener('resize', look); addEventListener('scroll', () => { for (const ms of [100, 400, 900]) setTimeout(look, ms); }, { passive: true }); matchMedia('(orientation: landscape)').addEventListener('change', turned); turned();
 };
 // #size at the end of the address shows what the browser says about the screen, for a phone nobody here has
 const sizes = () => {
@@ -28,7 +29,7 @@ const sizes = () => {
 };
 
 export async function play() {
-  tall(); late(); addEventListener('resize', tall); addEventListener('orientationchange', late); addEventListener('pageshow', late); if (location.hash === '#size') sizes(); if (/iPhone.*CriOS/.test(navigator.userAgent)) matchMedia('(orientation: landscape)').addEventListener('change', heal);
+  tall(); late(); addEventListener('resize', tall); addEventListener('orientationchange', late); addEventListener('pageshow', late); if (location.hash === '#size') sizes(); if (/iPhone.*CriOS/.test(navigator.userAgent)) swiping();
   const slug = params.get('g') || ''; let g;
   try { g = connected ? await api('game_get', { p_slug: slug }) : (await fetch('/catalog.json').then(r => r.json())).find(x => x.slug === slug); } catch (e) { document.body.classList.remove('playing'); return e.status === 404 ? gone(e.message) : oops(e); } if (!g) { document.body.classList.remove('playing'); return gone('There is no game here.'); }
   const url = new URL(g.url), origin = url.origin; if (!/^https?:$/.test(url.protocol) || origin === location.origin) { document.body.classList.remove('playing'); return gone('This game has no address of its own.'); }
