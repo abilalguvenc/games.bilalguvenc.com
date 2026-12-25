@@ -6,17 +6,18 @@ import { createServer } from 'node:http';
 import { createReadStream, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { FONTS, appJs, readConfig, root, sdkJs, styleCss } from './site.mjs';
-import { createBackend } from './local-backend.mjs';
+import { createBackend, mirror } from './local-backend.mjs';
+import { catalog } from './setup-sql.mjs';
 import { makePages } from './pages.mjs';
 
 const port = +(process.env.PORT || 8420), gamePort = port + 1, home = 'http://localhost:' + port, dir = process.env.DATA === 'memory' ? null : path.join(root, '.local', 'db'); if (dir) mkdirSync(path.dirname(dir), { recursive: true });
 // Windows lets two servers share a port, and then the browser talks to the wrong one
 for (const p of [port, gamePort]) if (await fetch('http://localhost:' + p, { signal: AbortSignal.timeout(1500) }).then(() => true, e => e.name === 'TimeoutError')) { console.error('Something else runs on port ' + p + ' already. Choose another one: PORT=9000 npm run dev'); process.exit(1); }
-const B = await createBackend({ dir }), config = readConfig(); config.supabase = { url: home, key: 'local' }; config.site.url = home;
+const B = await createBackend({ dir, internet: async db => { for (const g of catalog()) await mirror(db, g.repo); } }), config = readConfig(); config.supabase = { url: home, key: 'local' }; config.site.url = home;
 await B.db.exec("insert into app.games (slug, developer, title, tagline, about, url, tags, min_players, max_players, status, published_at) values ('starter', 'example', 'Starter', 'Dots that chase each other. The example for the SDK.', 'Only here on your computer. The code is in examples/starter.', 'http://localhost:" + gamePort + "/', array['example'], 1, 4, 'published', now()) on conflict (slug) do update set url = excluded.url; insert into app.achievements (game_id, key, name, about) select id, 'first-dot', 'First dot', 'Eat a dot.' from app.games where slug = 'starter' on conflict do nothing");
 if (process.env.LASTPOST_URL) await B.db.query("update app.games set url = $1 where slug = 'last-post'", [process.env.LASTPOST_URL]);
 
-const TYPES = { '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.ts': 'text/plain', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const TYPES = { '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.ts': 'text/plain', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const file = (req, res, base, at) => { const p = path.join(base, path.normalize(decodeURIComponent(at))); if (!p.startsWith(base)) return false; let s; try { s = statSync(p); } catch { return false; } if (!s.isFile()) return false; const type = TYPES[path.extname(p)] || 'application/octet-stream', m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || ''); if (m) { const a = +m[1], b = m[2] ? +m[2] : s.size - 1; res.writeHead(206, { 'content-type': type, 'accept-ranges': 'bytes', 'content-range': 'bytes ' + a + '-' + b + '/' + s.size, 'content-length': b - a + 1 }); createReadStream(p, { start: a, end: b }).pipe(res); } else { res.writeHead(200, { 'content-type': type, 'content-length': s.size, 'accept-ranges': 'bytes' }); createReadStream(p).pipe(res); } return true; };
 const text = (res, type, body, status = 200) => { res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'access-control-allow-origin': '*' }); res.end(body); };
 

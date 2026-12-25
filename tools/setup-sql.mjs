@@ -5,16 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const q = v => v === null || v === undefined ? 'null' : typeof v === 'number' || typeof v === 'boolean' ? String(v) : Array.isArray(v) ? 'array[' + v.map(q).join(', ') + ']::text[]' : "'" + String(v).replace(/'/g, "''") + "'";
+const q = v => "'" + String(v).replace(/'/g, "''") + "'";
 
-export const catalog = () => readdirSync(path.join(root, 'catalog')).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(path.join(root, 'catalog', f), 'utf8')));
+export const catalog = () => JSON.parse(readFileSync(path.join(root, 'catalog', 'games.json'), 'utf8'));
 export const migrations = () => readdirSync(path.join(root, 'supabase', 'migrations')).filter(f => f.endsWith('.sql')).sort().map(f => readFileSync(path.join(root, 'supabase', 'migrations', f), 'utf8')).join('\n');
 
-// the games from catalog/. Running it again changes nothing that is there already
+// the repositories in catalog/. What the site shows of them comes from their own games.json. Running it again changes nothing that is there already
 export const seed = () => catalog().map(g => {
-  const f = { slug: g.slug, developer: g.developer, title: g.title, tagline: g.tagline, about: g.about, url: g.url, cover: g.cover, shots: g.shots, video: g.video, tags: g.tags, min_players: g.min_players, max_players: g.max_players, needs: g.needs, mic: g.mic, support_url: g.support_url, source_url: g.source_url, featured: g.featured, status: 'published', published_at: g.published_at };
-  return 'insert into app.games (' + Object.keys(f).join(', ') + ')\n  values (' + Object.values(f).map(q).join(', ') + ')\n  on conflict (slug) do nothing;\n' +
-    g.achievements.map((a, i) => 'insert into app.achievements (game_id, key, name, about, secret, sort) select id, ' + [a.key, a.name, a.about, a.secret, i + 1].map(q).join(', ') + ' from app.games where slug = ' + q(g.slug) + ' on conflict do nothing;').join('\n');
+  const [by, name] = g.repo.split('/'), at = ' where slug = ' + q(g.slug);
+  return 'insert into app.games (slug, developer, title, url, repo, featured) values (' + [g.slug, by, name, 'https://github.com/' + g.repo, g.repo].map(q).join(', ') + ', ' + +g.featured + ') on conflict do nothing;\n' +
+    'select app.repo_read(id) from app.games' + at + " and commit = '';\n" +
+    "update app.games set status = 'published', published_at = " + q(g.published_at) + ', passed_url = url, passed_mic = mic' + at + " and status = 'draft' and owner is null and commit <> '' and problems = '{}';";
 }).join('\n\n') + '\n';
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

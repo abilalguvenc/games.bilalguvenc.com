@@ -1,10 +1,10 @@
 // The connection to the server, the person who is signed in, and what every page can say: short messages and questions.
 import { AuthClient } from '@supabase/auth-js';
 import { html, icon } from './html.js';
-import { face, playLink, useStore } from './views.js';
+import { face, playLink } from './views.js';
 
 export const CONFIG = __CONFIG__;   // config.json, put in by the build
-export const connected = !!CONFIG.supabase.url; useStore(CONFIG.supabase.url);
+export const connected = !!CONFIG.supabase.url;
 export const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
 export const put = (el, h) => { if (el) el.innerHTML = String(h); };
 export const params = new URLSearchParams(location.search);
@@ -19,10 +19,6 @@ export async function api(fn, args = {}) {
 }
 // for a page that is just closing: no time to wait for anything
 export const lastWord = (fn, args) => { if (connected) fetch(CONFIG.supabase.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: CONFIG.supabase.key, 'content-type': 'application/json' }, body: JSON.stringify(args), keepalive: true }).catch(() => {}); };
-export async function upload(blob) {
-  const id = (await auth.getSession()).data.session?.user.id, name = id + '/' + crypto.randomUUID() + ({ 'image/webp': '.webp', 'image/png': '.png' }[blob.type] || '.jpg');
-  const r = await fetch(CONFIG.supabase.url + '/storage/v1/object/media/' + name, { method: 'POST', headers: { apikey: CONFIG.supabase.key, 'content-type': blob.type, ...await bearer() }, body: blob }); if (!r.ok) throw new ApiError((await r.json().catch(() => null))?.message || 'The picture could not be uploaded.', r.status); return name;
-}
 
 // ---------- short messages
 const shelf = () => $('#toasts');

@@ -1,5 +1,5 @@
 // A stand-in for Supabase on your own computer: a real Postgres (PGlite) with the real migration, and just enough of the web addresses around it.
-// It speaks /rest/v1/rpc, /auth/v1 (email and password only) and /storage/v1. For development and tests, never for the internet.
+// It speaks /rest/v1/rpc and /auth/v1 (email and password only). For development and tests, never for the internet.
 import { PGlite } from '@electric-sql/pglite';
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { migrations, seed } from './setup-sql.mjs';
@@ -17,7 +17,7 @@ const BEFORE = `
   create function extensions.http_header(text, text) returns extensions.http_header language sql as $$ select row($1, $2)::extensions.http_header $$; create function extensions.http_set_curlopt(text, text) returns boolean language sql as $$ select true $$;
   create table extensions.answers (uri text, token text, status int, body text, asked int not null default 0, primary key (uri, token));
   create function extensions.http(q extensions.http_request) returns extensions.http_response language plpgsql as $$ declare r extensions.http_response; begin
-    update extensions.answers set asked = asked + 1 where uri = q.uri and token = coalesce(substr(q.headers[1].value, 8), q.content::jsonb ->> 'code', q.content::jsonb ->> 'token') returning status, null, null, body into r; if not found then r.status := 401; r.content := '{}'; end if; if r.status = 0 then raise exception 'no answer'; end if; return r; end $$;
+    update extensions.answers set asked = asked + 1 where uri = q.uri and token = coalesce(substr(q.headers[1].value, 8), q.content::jsonb ->> 'code', q.content::jsonb ->> 'token', q.method) returning status, null, null, body into r; if not found then r.status := case when q.uri like 'https://api.easyqa.io/%' then 401 else 404 end; r.content := '{}'; end if; if r.status = 0 then raise exception 'no answer'; end if; return r; end $$;
   alter default privileges in schema public grant execute on functions to anon, authenticated;
 `;
 
@@ -27,12 +27,24 @@ export const pretend = async (db, { token = TOKEN, code = CODE, email = 'you@stu
   await put('/connections/token', code, { token, scopes: ['projects:read', 'feedback:read', 'crashes:read', 'analytics:read'], expiresAt: '2027-12-26T00:00:00Z', user: { email } }); await put('/connections/revoke', token, null, 204);
   await put('/me', token, { user: { email }, memberships: { orgs: [], projects: [{ id: project, name, key: 'MG' }, { id: project.replace(/.$/, '9'), name: 'Another project', key: 'AP' }] } }); await put('/projects/' + project + '/counts', token, { newReports: 3, crashGroups: 0 }); await put('/projects/' + project + '/analytics/overview', token, { sessions: { current: 128 }, players: { current: 41 }, avgSessionMinutes: 22.4, crashFree: { overall: { rate: 0.984 } } }); };
 
+// GitHub with one repository: files = { 'games.json': {...}, 'docs/a.jpg': true }, pages = addresses that open
+export const github = async (db, repo, files, { commit = 'a'.repeat(40), pages = [] } = {}) => { const put = (uri, method, status, body = null) => db.query('insert into extensions.answers (uri, token, status, body) values ($1, $2, $3, $4) on conflict (uri, token) do update set status = excluded.status, body = excluded.body', [uri, method, status, body]);
+  await put('https://github.com/' + repo + '/commits/HEAD.atom', 'GET', 200, '<id>tag:github.com,2008:Grit::Commit/' + commit + '</id>'); for (const [f, v] of Object.entries(files)) await put('https://raw.githubusercontent.com/' + repo + '/' + commit + '/' + f, v === true ? 'HEAD' : 'GET', 200, v === true ? null : typeof v === 'string' ? v : JSON.stringify(v)); for (const p of pages) await put(p, 'HEAD', 200); };
+
+// The database here cannot reach the internet, so this fetches what it is about to ask for from the real GitHub
+export const mirror = async (db, text) => { const m = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([\w-]+\/[\w.-]+?)(?:\.git)?(?:[/?#].*)?$/.exec(String(text).trim()); if (!m) return; const repo = m[1];
+  const look = async (uri, method) => { let status = 0, body = null; try { const r = await fetch(uri, { method, signal: AbortSignal.timeout(8000) }); status = r.status; if (method === 'GET' && r.ok) body = await r.text(); } catch { /* no answer */ } await db.query('insert into extensions.answers (uri, token, status, body) values ($1, $2, $3, $4) on conflict (uri, token) do update set status = excluded.status, body = excluded.body', [uri, method, status, body]); return body; };
+  const c = /Grit::Commit\/([0-9a-f]{40})/.exec(await look('https://github.com/' + repo + '/commits/HEAD.atom', 'GET') || '')?.[1]; if (!c) return; const raw = 'https://raw.githubusercontent.com/' + repo + '/' + c + '/'; let f; try { f = JSON.parse(await look(raw + 'games.json', 'GET')); } catch { return; } if (!f) return;
+  const [by, name] = repo.split('/'), page = f.url || (name.toLowerCase() === by.toLowerCase() + '.github.io' ? 'https://' + name.toLowerCase() + '/' : 'https://' + by.toLowerCase() + '.github.io/' + name + '/');
+  await Promise.all([...[f.cover, f.icon, ...(Array.isArray(f.screenshots) ? f.screenshots : [])].filter(p => typeof p === 'string').map(p => look(raw + p.replace(/^(\.\/|\/)/, ''), 'HEAD')), ...(/^https:/.test(page) ? [look(page, 'HEAD')] : [])]); };
+
 const b64 = v => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 
-export async function createBackend({ dir = null } = {}) {
+// internet: what has to be there before the first games are read
+export async function createBackend({ dir = null, internet = null } = {}) {
   const db = dir ? new PGlite(dir) : new PGlite(); await db.waitReady;
   const there = (await db.query("select 1 from pg_namespace where nspname = 'app'")).rows.length > 0;
-  if (!there) { await db.exec(BEFORE); await db.exec(migrations().replace(/^create extension .*$/gm, '')); if (dir || process.env.DATA === 'memory') await pretend(db); await db.exec(seed()); }
+  if (!there) { await db.exec(BEFORE); if (internet) await internet(db); await db.exec(migrations().replace(/^create extension .*$/gm, '')); if (dir || process.env.DATA === 'memory') await pretend(db); await db.exec(seed()); }
   const key = randomBytes(32), refresh = new Map(), types = new Map();
   for (const f of (await db.query("select p.proname as name, p.proargnames as names, array(select format_type(t, null) from unnest(p.proargtypes) t) as types from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'")).rows) types.set(f.name, Object.fromEntries((f.names || []).slice(0, f.types.length).map((n, i) => [n, f.types[i]])));
 
@@ -56,14 +68,14 @@ export async function createBackend({ dir = null } = {}) {
 
   // answers a request, or gives false if it is none of ours
   const handle = async (req, res) => {
-    const url = new URL(req.url, 'http://localhost'), at = url.pathname; if (!/^\/(rest|auth|storage)\/v1\//.test(at)) return false;
+    const url = new URL(req.url, 'http://localhost'), at = url.pathname; if (!/^\/(rest|auth)\/v1\//.test(at)) return false;
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization, apikey, content-type, x-client-info, x-supabase-api-version', 'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS' };
     const say = (status, body, type = 'application/json') => { res.writeHead(status, { ...cors, 'content-type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); return true; };
     if (req.method === 'OPTIONS') return say(204, '', 'text/plain');
     const parts = []; for await (const c of req) parts.push(c); const raw = Buffer.concat(parts), json = () => { try { return JSON.parse(raw.toString() || '{}'); } catch { return {}; } };
     const bearer = (req.headers.authorization || '').replace(/^Bearer /i, ''), claims = bearer.includes('.') ? read(bearer) : null;
     try {
-      if (at.startsWith('/rest/v1/rpc/')) { if (bearer.includes('.') && !claims) return say(401, { code: 'PGRST301', message: 'JWT expired' }); return say(200, await rpc(claims?.sub, at.slice(13), json(), { 'x-forwarded-for': req.socket.remoteAddress })); }
+      if (at.startsWith('/rest/v1/rpc/')) { if (bearer.includes('.') && !claims) return say(401, { code: 'PGRST301', message: 'JWT expired' }); const fn = at.slice(13), args = json(); if (internet && fn === 'game_add') await mirror(db, args.p_repo); if (internet && fn === 'game_refresh') await mirror(db, (await db.query('select repo from app.games where slug = $1', [args.p_slug])).rows[0]?.repo); return say(200, await rpc(claims?.sub, fn, args, { 'x-forwarded-for': req.socket.remoteAddress })); }
       if (at === '/auth/v1/settings') return say(200, { external: { email: true, google: false, github: false, discord: false }, disable_signup: false, mailer_autoconfirm: true });
       if (at === '/auth/v1/signup') { const { email, password } = json(); if (!email || !password || password.length < 6) return say(422, { code: 'weak_password', msg: 'Password should be at least 6 characters.' }); if ((await db.query('select 1 from auth.users where email = $1', [email.toLowerCase()])).rows.length) return say(422, { code: 'user_already_exists', msg: 'User already registered' }); return say(200, session(await signUp(email, password))); }
       if (at === '/auth/v1/token') {
@@ -72,11 +84,6 @@ export async function createBackend({ dir = null } = {}) {
       }
       if (at === '/auth/v1/logout') return say(204, '', 'text/plain');
       if (at === '/auth/v1/user') { const u = claims && await byId(claims.sub); return u ? say(200, person(u)) : say(401, { code: 'bad_jwt', msg: 'invalid claim' }); }
-      if (at.startsWith('/storage/v1/object/public/media/')) { const o = (await db.query("select type, body from storage.objects where bucket_id = 'media' and name = $1", [decodeURIComponent(at.slice(32))])).rows[0]; return o ? say(200, Buffer.from(o.body), o.type) : say(404, { error: 'not found' }); }
-      if (at.startsWith('/storage/v1/object/media/') && req.method === 'POST') {
-        const name = decodeURIComponent(at.slice(25)); if (!claims) return say(401, { message: 'Sign in first.' }); if (raw.length > 2097152) return say(413, { message: 'The file is too large.' });
-        await db.transaction(async tx => { await tx.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]); await tx.exec('set local role authenticated'); await tx.query("insert into storage.objects (bucket_id, name, type, body) values ('media', $1, $2, $3)", [name, req.headers['content-type'], raw]); }); return say(200, { Key: 'media/' + name });
-      }
       return say(404, { message: 'The local stand-in does not know ' + at });
     } catch (e) { const c = String(e.code || ''); return say(/^PT\d{3}$/.test(c) ? +c.slice(2) : c === '42501' ? 401 : c === 'PGRST202' ? 404 : 400, { code: c, message: e.message, details: null, hint: null }); }
   };

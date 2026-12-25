@@ -19,7 +19,7 @@ Sign up with any made-up address. The first account is the admin. There is a sec
 
 ## Put it online, once
 
-Without steps 1 to 3 the site works already, only without lobbies, accounts and reviews.
+The site shows no games before steps 1 and 2 are done: the database reads them from GitHub.
 
 1. **Database.** Make a new project on [supabase.com](https://supabase.com/dashboard). Open the SQL editor, paste all of `supabase/setup.sql`, press Run. Take a new project and not the one of bilalguvenc.com: that one has sign-ups turned off.
 2. **Address and key.** Under Settings, API Keys, copy the *publishable* key. Put it into `config.json` together with the project address (`https://….supabase.co`). Both are meant to be public. The secret key must never go in there, and the build refuses it.
@@ -33,15 +33,18 @@ Without steps 1 to 3 the site works already, only without lobbies, accounts and 
 
    ```sql
    update app.profiles set is_admin = true where username = 'YOUR-USERNAME';
-   update app.games set owner = (select id from app.profiles where username = 'YOUR-USERNAME') where slug = 'last-post';
    ```
 
-   Now there is a page `/admin/` for new games and reports.
+   Now there is a page `/admin/` for new games and reports. The games from `catalog/` become yours when you add their repository under **Publish a game**.
 7. **Donations.** Add your links to `config.json`: `"donate": [{ "label": "Ko-fi", "url": "https://ko-fi.com/…" }]`. Until then the support page says that donations are not open yet.
 
 ## Add a game
 
-On the site: **Publish a game**, paste the address, add pictures. That is all, there is nothing to set up. Playtime, reviews and favourites work at once. A game from somebody else waits on `/admin/` until you publish it, and comes back there when its address changes.
+A game lives in its own public repository, and nothing about it is kept here. Its main folder has a file `games.json` with the title, the words, the paths of the pictures and the achievements. All fields are on `/developers/#file`, a real one is in [LastPost](https://github.com/abilalguvenc/LastPost/blob/main/games.json).
+
+On the site: **Publish a game**, paste the address of the repository. The game is hidden until you press **Publish**, and **Hide** takes it off again. If something needed is missing, the page says what, and the game cannot be published. To change a game, change its repository: the site looks every 15 minutes (`app.repos_read`, with pg_cron), or at once with **Read it again**. A game that is online keeps its last good version when the file breaks.
+
+The game itself runs on GitHub Pages, or at the `url` in the file. A game from somebody else waits on `/admin/` until you publish it, and comes back there when its address changes.
 
 Lobbies, invites and achievements take a few lines, see `/developers/` on the site or `examples/starter/index.html`:
 
@@ -62,7 +65,7 @@ Somebody who publishes a game can link their account with EasyQA, under Account 
 
 It is OAuth with PKCE. EasyQA knows this site by its name and the address `https://games.bilalguvenc.com/easyqa/`, both stand in its code (`packages/shared/src/schemas/s1/connections.ts`). The database talks to `api.easyqa.io` itself (extension `http`), so the access never reaches a browser, and it keeps the numbers for five minutes. On your computer nobody can press Allow for `localhost`, the tests stand in for EasyQA.
 
-A database from before this needs the files `20261225000000_easyqa.sql` and `20261226000000_easyqa_account.sql` from `supabase/migrations`, once each and in this order.
+A database from before this needs the files `20261225000000_easyqa.sql` and `20261226000000_easyqa_account.sql` from `supabase/migrations`, once each and in this order. After them comes `20261227000000_github.sql`, for the games from GitHub.
 
 ## What is where
 
@@ -72,7 +75,7 @@ A database from before this needs the files `20261225000000_easyqa.sql` and `202
 | `site/overlay.js` | what a running game may ask for, and the overlay over it |
 | `site/sdk/` | the file that games load, and its types |
 | `supabase/migrations/` | tables and the whole API. After a change run `npm run setup` |
-| `catalog/` | the games that are there from the start |
+| `catalog/` | the repositories of the games that are there from the start |
 | `tools/` | build, dev server, the small Supabase for your computer |
 
 A change to the database after the first setup needs a new file in `supabase/migrations/`, and only that file goes into the SQL editor.

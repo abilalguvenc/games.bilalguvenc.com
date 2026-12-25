@@ -16,12 +16,41 @@ export const privacy = c => html`<div class="text"><h1>Privacy</h1>
   <h2>Playing together</h2><p>Players are connected directly, without a server in between. For that, the browsers of the host and of whoever joins the lobby exchange their internet addresses. The browser finds its own address with the help of a public server of Google or Cloudflare. If you do not want strangers to see your address, open lobbies only for friends or play alone.</p>
   <h2>Games</h2><p>Every game runs on the page of the person who made it, inside a frame. It gets your name and username when you are signed in, never your email address, your password or the key to your account. A game that uses our lobbies loads a small part of this site on its own page too, for the overlay with your friends. If your browser lets it reach your account, the game gets your name there as well, and your playtime counts. What a game stores itself is up to its maker.</p>
   <h2>Cookies</h2><p>There are none, and no ads or statistics from others. Your browser remembers that you are signed in. A trailer from YouTube loads only after you click it.</p>
+  <h2>Pictures of the games</h2><p>They lie in the public repository of each game, so your browser loads them from GitHub. GitHub sees your internet address when it does.</p>
   <h2>Who else is involved</h2><p>The pages come from GitHub Pages. Accounts and data are stored at Supabase. If you sign in with Google, GitHub or Discord, that service learns that you use this site. If you publish a game you can link your account with EasyQA. You allow it on a page of EasyQA, which says what this site may read. Then the server keeps the access it was given, the email address of that EasyQA account and the names of the projects you chose, and asks EasyQA for the numbers. Only you see them. Unlink in your account ends the access and deletes all of it here.</p>
-  <h2>Delete it</h2><p>Under <a href="/account/">Account</a> you can delete your account at any time, with everything that belongs to it. Pictures you uploaded for a game are removed on request. For questions, write to the operator of this site: <a href="${c.site.mail ? 'mailto:' + c.site.mail : c.site.github}">${c.site.mail || c.site.github.replace('https://', '')}</a>.</p></div>`;
+  <h2>Delete it</h2><p>Under <a href="/account/">Account</a> you can delete your account at any time, with everything that belongs to it. For questions, write to the operator of this site: <a href="${c.site.mail ? 'mailto:' + c.site.mail : c.site.github}">${c.site.mail || c.site.github.replace('https://', '')}</a>.</p></div>`;
 
 export const developers = c => { const u = c.site.url, api = c.supabase.url || 'https://YOUR-PROJECT.supabase.co', key = c.supabase.key || 'PUBLISHABLE-KEY'; return html`<div class="text docs"><h1>For developers</h1>
-  <p>Your game stays where it is: on GitHub Pages, on your own server, anywhere with https. This site shows it in a frame and gives it players, accounts and a lobby server.</p>
-  <h2>What works without a line of code</h2><p><a href="/publish/">Add your game</a> and it has a page with pictures, reviews, favourites and playtime. Your server only has to allow the frame: do not send <code>X-Frame-Options</code>. GitHub Pages does not.</p>
+  <p>Your game stays in your project on GitHub and runs on GitHub Pages. This site reads what it is from there, shows it in a frame and gives it players, accounts and a lobby server.</p>
+  <h2>What works without a line of code</h2><p>Put a file <code>games.json</code> into the main folder of your public repository, turn on GitHub Pages and <a href="/publish/">paste the address of the repository</a>. Your game has a page with pictures, reviews, favourites and playtime. It stays hidden until you publish it.</p>
+
+  <h2 id="file">games.json</h2><p>Everything the site shows about your game stands in this file. Nobody can change it here, so your project always has the truth.</p>
+  ${code(`{
+  "owner": "your-username-here",
+  "title": "My game",
+  "tagline": "One line that sums it up.",
+  "description": [
+    "What the game is about, in a few sentences.",
+    "",
+    "## A heading",
+    "- A list"
+  ],
+  "cover": "docs/cover.jpg",
+  "players": { "min": 1, "max": 4 },
+
+  "screenshots": ["docs/one.jpg", "docs/two.jpg"],
+  "trailer": "https://youtu.be/...",
+  "icon": "docs/icon.png",
+  "tags": ["puzzle", "co-op"],
+  "needs": "Works on phones too.",
+  "achievements": [
+    { "key": "first-win", "name": "First win", "about": "Win a game." },
+    { "key": "secret-door", "name": "Behind the door", "about": "Find it.", "secret": true }
+  ]
+}`)}
+  <div class="scroll"><table><thead><tr><th>Field</th><th>What it is</th></tr></thead><tbody>
+  ${[['owner', 'Needed. Your username on this site. It proves that the game is yours'], ['title', 'Needed. Up to 60 letters'], ['tagline', 'Needed. One line, up to 160 letters'], ['description', 'Needed. One text or a list of lines. An empty line starts a paragraph, ## a heading, - a list'], ['cover', 'Needed. A picture in the repository, 16:9'], ['players', 'Needed. The fewest and the most'], ['url', 'The page that starts the game. Without it: the GitHub Pages address of the repository. With http://localhost you can test, not publish'], ['screenshots', 'Up to ten pictures in the repository'], ['trailer', 'A video on YouTube'], ['icon', 'A square picture, beside the title'], ['tags', 'Up to eight words'], ['needs', 'What people need, up to 120 letters'], ['microphone', 'true if the game uses it. The browser asks only then'], ['developer', 'Who made it, if not your name here'], ['donate', 'Your own donation page. The money goes to you directly'], ['achievements', 'Up to 60. Without this field they stay as they are, an empty list deletes them']].map(r => html`<tr><td><code>${r[0]}</code></td><td>${r[1]}</td></tr>`)}</tbody></table></div>
+  <p>The site looks at your repository about every 15 minutes. If something needed is missing after a change, the last good version stays online and you see under <a href="/publish/">Your games</a> what is wrong. A new address of the game, or the microphone, is looked at by a person again.</p>
 
   <h2>The SDK</h2><p>One file, nothing to install, no account and no key. It works inside this site and on your own page.</p>
   ${code(`<script src="${u}/sdk/v1.js"></script>
@@ -83,10 +112,10 @@ await room.line.send(answer);
 room.close();                                          // the post box, the direct line is there
 hub.inLobby(code);                                     // the site shows it. hub.inLobby(null) when they leave`)}
 
-  <h2 id="achievements">Achievements</h2><p>Write them down when you <a href="/publish/">publish the game</a>. Each has a short key, and the game says when it is done:</p>
+  <h2 id="achievements">Achievements</h2><p>Write them into <a href="#file">games.json</a>. Each has a short key, and the game says when it is done:</p>
   ${code(`hub.unlock('first-win');`)}<p>Call it as often as you like, it counts once. It works for signed-in players and does nothing otherwise. Achievements are for fun: whoever knows how can unlock them without playing.</p>
 
-  <h2>Try it before you publish</h2><p>Save your game as a draft with an address like <code>http://localhost:3000</code> and press <b>Test it</b>. Only you see it, and lobbies already work with their code.</p>
+  <h2>Try it before you publish</h2><p>Write an <code>url</code> like <code>http://localhost:3000</code> into games.json and press <b>Test it</b> under <a href="/publish/">Your games</a>. Only you see it, and lobbies already work with their code.</p>
 
   <h2 id="http">Without the SDK</h2><p>Every call is a POST with JSON. Lobbies need no account.</p>
   ${code(`curl ${api}/rest/v1/rpc/lobby_list \\

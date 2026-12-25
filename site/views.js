@@ -1,9 +1,8 @@
 // What the pages look like. Pure functions: the build uses them to write the pages search engines read, the browser to fill them with what is new.
 import { ago, count, day, hours, html, icon, rating, raw, seatsText } from './html.js';
 
-// pictures are either part of this site (/img/...) or in the storage (owner/name.webp)
-let store = ''; export const useStore = url => { store = url ? url + '/storage/v1/object/public/media/' : ''; };
-export const pic = p => !p ? '/img/no-cover.svg' : p.startsWith('/') ? p : store + p;
+// the pictures of a game lie in its repository on GitHub
+export const pic = p => p || '/img/no-cover.svg';
 
 // the mark of this site: every seat in a lobby is a square, a free one is only an outline
 export const seats = (n, max) => max > 8 ? html`<span class="seats many"><b>${n}</b>/${max}</span>` : html`<span class="seats" role="img" aria-label="${n} of ${max} seats taken">${Array.from({ length: max }, (_, i) => html`<i class="${i < n ? 'taken' : ''}"></i>`)}</span>`;
@@ -44,7 +43,7 @@ export const home = games => { const top = games[0]; return html`
   ${top ? feature(top) : ''}
   <section class="board" id="lobbies"><header><h2>Open lobbies</h2><a href="/lobbies/">All lobbies</a></header><div id="lobby-list"><p class="wait">Looking for lobbies</p></div></section>
   <section id="all"><header><h2>All games</h2><div class="find" id="find" ${games.length < 5 ? raw('hidden') : ''}><input type="search" id="q" placeholder="Search" aria-label="Search games"><select id="sort" aria-label="Order"><option value="new">Newest</option><option value="score">Best rated</option><option value="live">Most played now</option><option value="name">Name</option></select></div></header><div id="game-list">${gameList(games)}</div></section>
-  <section class="two"><div><h2>Put your game here</h2><p>If it runs in a browser, it can be here. Keep it on your own page, paste the address and add some pictures. Playtime works straight away. A few lines of code add lobbies, invites and achievements.</p><a class="button" href="/publish/">Publish a game</a></div>
+  <section class="two"><div><h2>Put your game here</h2><p>If it runs in a browser, it can be here. Paste its address on GitHub. Words and pictures come from your project, playtime works straight away. A few lines of code add lobbies, invites and achievements.</p><a class="button" href="/publish/">Publish a game</a></div>
   <div><h2>Free, all of it</h2><p>There is nothing to buy here, no ads and no paid extras. If you like what you play, you can support it with a donation.</p><a class="button" href="/support/">Support</a></div></section>`; };
 
 // ---------- one game
@@ -57,8 +56,8 @@ export const achievement = a => html`<li class="${a.at ? 'got' : ''}">${icon(a.s
 export const review = r => html`<li class="review" data-id="${r.id}"><div class="by">${face(r.by)}<div>${who(r.by)}<small>${hours(r.seconds)} played</small></div></div><div><p class="vote ${r.up ? 'good' : 'bad'}">${icon('up', r.up ? '' : 'down')}${r.up ? 'Recommended' : 'Not recommended'}<small>${ago(r.at)}${r.edited ? ', edited' : ''}</small></p>${r.body ? html`<p class="body">${r.body}</p>` : ''}
   <p class="tools">${r.mine ? html`<span class="dim">Your review${r.helpful ? ', helpful for ' + r.helpful : ''}</span>` : html`<button type="button" class="quiet" data-do="helpful" data-id="${r.id}" aria-pressed="${r.voted ? 'true' : 'false'}">${icon('up')}Helpful ${r.helpful || ''}</button><button type="button" class="quiet" data-do="report" data-kind="review" data-target="${r.id}">Report</button>`}</p></div></li>`;
 export const game = g => html`<article class="page-game" data-slug="${g.slug}">
-  ${g.status !== 'published' && g.status ? html`<p class="note">Only you see this page. ${g.status === 'pending' ? 'The game waits for its review.' : g.status === 'hidden' ? 'The game was taken down.' : 'It is a draft.'} <a href="/publish/?edit=${g.slug}">Change it</a></p>` : ''}
-  <header><h1>${g.title}</h1></header>
+  ${g.status !== 'published' && g.status ? html`<p class="note">Only you see this page. ${g.status === 'pending' ? 'The game waits for its review.' : g.status === 'hidden' ? 'The game was taken down.' : 'It is hidden.'} <a href="/publish/">Your games</a></p>` : ''}
+  <header>${g.icon ? html`<img class="mark" src="${pic(g.icon)}" alt="" width="48" height="48">` : ''}<h1>${g.title}</h1></header>
   <div class="top"><div class="gallery" id="gallery">${gallery(g)}</div>
     <aside><img class="cover" src="${pic(g.cover)}" alt="" width="640" height="360"><p>${g.tagline}</p>
       <dl><dt>Reviews</dt><dd><a href="#reviews">${score(g)}</a></dd><dt>Players</dt><dd>${seatsText(g)}</dd><dt>Made by</dt><dd>${g.developer}</dd>${g.published_at ? html`<dt>Here since</dt><dd>${day(g.published_at)}</dd>` : ''}${g.needs ? html`<dt>You need</dt><dd>${g.needs}</dd>` : ''}${g.source_url ? html`<dt>Source</dt><dd><a href="${g.source_url}" rel="noopener nofollow ugc" target="_blank">${g.source_url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')}</a></dd>` : ''}</dl>${tags(g.tags)}</aside></div>

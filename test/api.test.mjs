@@ -2,9 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CODE, createBackend, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
+import { CODE, createBackend, github, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
 
-const B = await createBackend(), { rpc, db } = B;
+// Last Post as it stands on GitHub, with 12 achievements, the last one hidden
+const LP = 'abilalguvenc/LastPost', post = { owner: 'ann', title: 'Last Post', tagline: 'Hold the wall.', description: ['The town is lost. Post 7 is not. Hold it for ten nights.', '', '## By day', '- Build'], url: 'https://lastpost.example.com/', cover: 'docs/cover.jpg', screenshots: ['docs/day.jpg'], players: { min: 1, max: 4 }, microphone: true, achievements: [{ key: 'first-light', name: 'First light', about: 'Hold a night.' }, ...Array.from({ length: 10 }, (_, i) => ({ key: 'more-' + i, name: 'More ' + i })), { key: 'last-one', name: 'The last one', secret: true }] };
+const B = await createBackend({ internet: db => github(db, LP, { 'games.json': post, 'docs/cover.jpg': true, 'docs/day.jpg': true }, { pages: [post.url] }) }), { rpc, db } = B;
 const fails = (p, code) => assert.rejects(p, e => { assert.equal(e.code, code, e.code + ' ' + e.message); return true; });
 const join = async (name, username) => { const u = await B.signUp(username + '@example.test', 'password'); await rpc(u.id, 'me_update', { p_name: name, p_username: username }); return u.id; };
 const ann = await join('Ann', 'ann'), bob = await join('Bob', 'bob'), eve = await join('Eve', 'eve'), boss = await join('Boss', 'boss');
@@ -101,15 +103,40 @@ test('favourites and a library only for friends', async () => {
   const p = await rpc(eve, 'profile_get', { p_username: 'bob' }); assert.ok(!('online' in p) && !('playing' in p));
 });
 
-test('somebody else publishes a game', async () => {
-  const pic = eve + '/cover.webp', d = { title: 'Çiçek & Co!', url: 'https://flowers.example.com/', tagline: 'Grow', about: 'You grow flowers and sell them to people who like flowers.', cover: pic, shots: [], tags: ['Calm', 'calm'], max_players: 2, achievements: [{ key: 'one', name: 'One' }, { key: 'two', name: 'Two' }] };
-  for (const [k, v] of [['url', 'javascript:alert(1)'], ['url', 'http://a.com'], ['url', 'https://games.bilalguvenc.com/x'], ['cover', ann + '/cover.webp'], ['cover', 'https://evil.example/x.png'], ['shots', ['/img/last-post/day.webp']], ['support_url', 'javascript:1'], ['video', '/img/x.mp4'], ['achievements', [{ key: 'Bad Key', name: 'x' }]]]) await fails(rpc(eve, 'game_save', { p_slug: null, p_data: { ...d, [k]: v } }), 'PT400');
-  let g = await rpc(eve, 'game_save', { p_slug: null, p_data: d }); assert.equal(g.slug, 'cicek-co'); assert.equal(g.status, 'draft'); assert.deepEqual(g.tags, ['calm']); await fails(rpc(null, 'game_get', { p_slug: g.slug }), 'PT404'); assert.ok(await rpc(eve, 'game_get', { p_slug: g.slug })); await fails(rpc(ann, 'game_save', { p_slug: g.slug, p_data: d }), 'PT404');
-  const l = await rpc(eve, 'lobby_open', { p_game: g.slug }); assert.equal((await rpc(null, 'lobby_list')).length, 0, 'lobbies of a draft are not on the list'); assert.ok(await rpc(null, 'lobby_find', { p_code: l.lobby.code }), 'but they work'); await rpc(eve, 'lobby_leave', { p_ticket: l.ticket });
-  assert.equal((await rpc(eve, 'game_save', { p_slug: null, p_data: d })).slug, 'cicek-co-2'); g = await rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, achievements: d.achievements.slice(1) }, p_submit: true }); assert.equal(g.status, 'pending'); assert.deepEqual(g.achievements.map(a => a.key), ['two']);
-  await fails(rpc(eve, 'admin_game', { p_slug: g.slug, p_status: 'published' }), 'PT403'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); assert.equal((await rpc(null, 'games_list')).length, 2);
-  assert.equal((await rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, tagline: 'Grow more' } })).status, 'published', 'words may change'); assert.equal((await rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, url: 'https://other.example.com/' } })).status, 'pending', 'a new address is looked at again');
-  await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); await fails(rpc(eve, 'game_save', { p_slug: g.slug, p_data: { ...d, url: 'http://localhost:3000/' } }), 'PT400'); assert.equal((await rpc(eve, 'game_save', { p_slug: 'cicek-co-2', p_data: { ...d, url: 'http://localhost:3000/' } })).status, 'draft'); await fails(rpc(eve, 'beat', { p_game: 'last-post' }).then(() => rpc(eve, 'review_save', { p_slug: g.slug, p_up: true })), 'PT403');
+test('Last Post comes from its own repository', async () => {
+  const g = await rpc(null, 'game_get', { p_slug: 'last-post' }); assert.equal(g.cover, 'https://raw.githubusercontent.com/' + LP + '/' + 'a'.repeat(40) + '/docs/cover.jpg'); assert.equal(g.about, post.description.join('\n')); assert.equal(g.source_url, 'https://github.com/' + LP); assert.equal(g.mic, true);
+  await fails(rpc(bob, 'game_add', { p_repo: LP }), 'PT403'); const a = await rpc(ann, 'game_add', { p_repo: 'https://github.com/' + LP }); assert.deepEqual([a.slug, a.status, a.problems], ['last-post', 'published', []], 'whom the file names gets it, and it stays online'); await db.query("update app.games set owner = null where slug = 'last-post'");
+});
+
+test('somebody else publishes a game from GitHub', async () => {
+  const R = 'eve-dev/flowers.js', page = 'https://eve-dev.github.io/flowers.js/', good = { owner: 'Eve', title: 'Çiçek & Co!', tagline: 'Grow', description: 'You grow flowers and sell them to people who like flowers.', cover: './docs/cover.webp', tags: ['Calm', 'calm'], players: { min: 1, max: 2 }, achievements: [{ key: 'one', name: 'One' }, { key: 'two', name: 'Two' }] };
+  let n = 0; const push = (f, more = {}) => github(db, R, { 'games.json': f, 'docs/cover.webp': true, 'docs/one.png': true, ...more }, { commit: String(++n).padStart(40, '0'), pages: [page] }), add = (id = eve, repo = 'https://github.com/' + R + '.git') => rpc(id, 'game_add', { p_repo: repo }), again = (id = eve, slug = 'cicek-co') => rpc(id, 'game_refresh', { p_slug: slug }), show = (on, id = eve) => rpc(id, 'game_show', { p_slug: 'cicek-co', p_on: on });
+  await fails(rpc(null, 'game_add', { p_repo: R }), '42501'); for (const r of ['', 'flowers', 'https://gitlab.com/a/b', 'https://github.com/eve-dev', 'https://github.com/eve-dev/..', 'https://evil.example/github.com/a/b']) await fails(add(eve, r), 'PT400'); await fails(add(), 'PT400');
+  await push('{ "title": "x", }'); await assert.rejects(add(), /cannot be read/); await push({ ...good, owner: undefined }); await assert.rejects(add(), /"owner": "eve"/); await push({ ...good, owner: 'ann' }); await fails(add(), 'PT403'); assert.equal((await rpc(eve, 'my_games')).length, 0);
+
+  // something is missing: it is here, hidden, and says what
+  await push({ owner: 'eve', title: 'Çiçek & Co!', cover: 'docs/Cover.webp', players: 'two', tags: 'calm', screenshots: ['../x.png', 'https://evil.example/x.png', 'docs/one.png'], achievements: [{ key: 'Bad Key', name: 'x' }, 'one', { key: 'one' }] });
+  let g = await add(); assert.deepEqual([g.slug, g.status, g.repo], ['cicek-co', 'draft', R]); assert.deepEqual(g.problems.map(p => p.split(':')[0]), ['tagline', 'description', 'players', 'cover']); assert.match(g.problems[3], /docs\/Cover\.webp is not in the repository/); assert.deepEqual(g.hints.map(p => p.split(':')[0]), ['screenshots', 'screenshots', 'achievements', 'achievements', 'achievements']); assert.equal(g.shots.length, 1);
+  await fails(show(true), 'PT400'); await fails(rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }), 'PT400'); await fails(rpc(null, 'game_get', { p_slug: g.slug }), 'PT404'); for (const f of [again, id => show(true, id)]) await fails(f(ann), 'PT404');
+
+  await push(good); g = await again(); assert.deepEqual([g.problems, g.hints, g.status, g.url, g.tags], [[], [], 'draft', page, ['calm']]); assert.match(g.cover, /\/0{39}5\/docs\/cover\.webp$/);
+  const l = await rpc(eve, 'lobby_open', { p_game: g.slug }); assert.equal((await rpc(null, 'lobby_list')).length, 0, 'lobbies of a hidden game are not on the list'); assert.ok(await rpc(null, 'lobby_find', { p_code: l.lobby.code }), 'but they work'); await rpc(eve, 'lobby_leave', { p_ticket: l.ticket });
+  assert.equal((await show(true)).status, 'pending'); await fails(rpc(eve, 'admin_game', { p_slug: g.slug, p_status: 'published' }), 'PT403'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); assert.equal((await rpc(null, 'games_list')).length, 2);
+  assert.equal((await show(false)).status, 'draft'); assert.equal((await again()).status, 'draft', 'reading it again does not publish it'); await db.query("update app.games set checked_at = null"); await db.query('select app.repos_read()'); assert.equal((await rpc(null, 'games_list')).length, 1); assert.equal((await show(true)).status, 'published', 'it was looked at before');
+
+  // online: words change by themselves, a broken file changes nothing
+  await rpc(eve, 'achievement_unlock', { p_game: g.slug, p_key: 'one' }); await push({ ...good, tagline: 'Grow more' }); await db.query('select app.repos_read()'); const seen = async () => rpc(null, 'game_get', { p_slug: g.slug }); assert.equal((await seen()).tagline, 'Grow more');
+  await push({ ...good, tagline: '', title: 'Broken' }); g = await again(); assert.deepEqual([g.status, g.title, g.tagline, g.problems.length], ['published', 'Çiçek & Co!', 'Grow more', 1]); await push('nonsense'); assert.equal((await again()).problems.length, 1); assert.equal((await seen()).tagline, 'Grow more');
+  await push({ ...good, owner: 'bob' }); assert.match((await again()).problems[0], /owner/); assert.equal((await seen()).title, 'Çiçek & Co!');
+  await push({ ...good, achievements: [{ key: 'two', name: 'Two' }, { key: 'O N E', name: 'One' }] }); g = await again(); assert.deepEqual(g.achievements.map(a => a.key).sort(), ['one', 'two'], 'a slip deletes nothing'); await push({ ...good, achievements: undefined }); assert.equal((await again()).achievements.length, 2); await push({ ...good, achievements: good.achievements.slice(1) }); assert.deepEqual((await again()).achievements.map(a => a.key), ['two']);
+
+  // GitHub is silent, then a new address
+  await db.query("update extensions.answers set status = 0 where uri like '%eve-dev%atom'"); await fails(again(), 'PT502'); assert.equal((await seen()).status, 'published');
+  for (const url of ['javascript:alert(1)', 'http://a.com', 'https://games.bilalguvenc.com/x', 'https://closed.example.com/', 'http://localhost:3000/']) { await push({ ...good, url }); g = await again(); assert.deepEqual([g.status, g.url, g.problems.length], ['published', page, 1], url); }
+  await push({ ...good, url: 'https://other.example.com/' }); await db.query("insert into extensions.answers (uri, token, status) values ('https://other.example.com/', 'HEAD', 200)"); assert.equal((await again()).status, 'pending', 'a new address is looked at again'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' }); await push({ ...good, url: 'https://other.example.com/', microphone: true }); assert.equal((await again()).status, 'pending', 'and so is the microphone');
+  await show(false); await push({ ...good, url: 'http://localhost:3000/' }); g = await again(); assert.deepEqual([g.status, g.url], ['draft', 'http://localhost:3000/']); await fails(show(true), 'PT400');
+  await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'hidden', p_note: 'No.' }); await push(good); assert.equal((await again()).status, 'hidden'); await fails(show(true), 'PT403'); await fails(show(false), 'PT403'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' });
+  await fails(rpc(eve, 'review_save', { p_slug: g.slug, p_up: true }), 'PT403');
 });
 
 test('an account is linked with EasyQA, and a game with its project', async () => {
@@ -139,10 +166,6 @@ test('an account is linked with EasyQA, and a game with its project', async () =
   await rpc(ann, 'easyqa_unlink', mine); assert.deepEqual(await rpc(ann, 'easyqa_get', mine), { linked: false, accounts: 2 }); await fails(rpc(bob, 'easyqa_leave', { p_account: list[0].id }), 'PT404'); assert.deepEqual(await rpc(ann, 'easyqa_leave', { p_account: list[0].id }), { told: true }); assert.equal(await asked('/connections/revoke', TOKEN), 1);
   await db.query("update extensions.answers set status = 0 where token = $1", [t3]); assert.deepEqual(await rpc(ann, 'easyqa_leave', { p_account: list[1].id }), { told: false }, 'gone here also when EasyQA is silent'); assert.deepEqual(await rpc(ann, 'easyqa_accounts'), []); await own(was);
   for (const role of ['anon', 'authenticated']) for (const t of ['easyqa', 'easyqa_accounts', 'easyqa_visits']) await assert.rejects(db.transaction(async tx => { await tx.exec('set local role ' + role); await tx.query('select * from app.' + t); }), /permission denied/);
-});
-
-test('pictures go into the own folder only', async () => {
-  const up = async name => (await rpc(eve, 'may_upload', { p_name: name })); assert.deepEqual([await up(eve + '/a.webp'), await up(ann + '/a.webp'), await up(eve + '/a.svg'), await up(eve + '/../a.webp')], [true, false, false, false]);
 });
 
 test('an account can be deleted with everything in it', async () => {
