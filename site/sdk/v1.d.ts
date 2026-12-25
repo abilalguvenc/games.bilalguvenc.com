@@ -25,7 +25,8 @@ export interface HostRoom extends Room {
 export interface GuestRoom extends Room { host: Player; send(data: Data, o?: SendOptions): boolean; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void }
 export interface SignalRoom extends Room { line: Line; on(name: 'closed', fn: (why: Error) => void): () => void }
 export interface Hub {
-  readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean }; readonly joinCode: string | null;
+  readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean; id: string | null };   // id: of the account, stays when they change their name. null = a guest
+  readonly joinCode: string | null;
   on(name: 'player', fn: (p: Hub['player']) => void): () => void;       // somebody signed in or out. On your own page the account arrives a moment after init
   on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open
   on(name: 'mute', fn: (muted: boolean) => void): () => void;           // silence everything, voices too. Only a game that listens gets the mute button in the bar of the site

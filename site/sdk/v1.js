@@ -44,7 +44,7 @@
 
   async function init({ game, version = '', name = '', overlay = true } = {}) {
     if (!game) throw new GamesError('GamesSDK.init needs the short name of your game: { game: "my-game" }');
-    const own = events(), w = await knock(game, version), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map(); let here = null;
+    const own = events(), w = await knock(game, version), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { id: null, name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map(); let here = null;
     const post = m => port.postMessage(m, HOME), now = (ev, ...a) => { if (ev.has(a[0])) ev.say(...a); };   // now: only for somebody who listens already
     // the hidden frame: away, a corner with a short message in it, or the whole picture
     let corner = 0; const look = () => { if (frame) frame.style.cssText = 'all:initial;position:fixed;border:0;margin:0;padding:0;max-width:none;max-height:none;background:none;color-scheme:dark;z-index:2147483647;' + (up ? 'display:block;left:0;top:0;width:100%;height:100%' : corner ? 'display:block;right:0;top:0;width:min(400px,100%);height:' + corner + 'px' : 'display:none'); };

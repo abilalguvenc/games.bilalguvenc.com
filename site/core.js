@@ -38,7 +38,8 @@ export const act = (root, does) => root.addEventListener('click', async e => { c
 export const onForm = (form, fn) => form.addEventListener('submit', async e => { e.preventDefault(); const b = e.submitter || $('button', form); if (form.dataset.busy) return; form.dataset.busy = '1'; b && (b.disabled = true); const err = $('.error', form); put(err, ''); try { await fn(Object.fromEntries(new FormData(form)), b); } catch (x) { console.error(x); if (err) { put(err, html`${x.message}`); err.scrollIntoView({ block: 'nearest' }); } else oops(x); } finally { delete form.dataset.busy; b && (b.disabled = false); } });
 
 // ---------- who is here
-export let me = null; let game = null; const ears = [];
+// myId = the number of the account. It stays when the username changes
+export let me = null, myId = null; let game = null; const ears = [];
 export const onMe = fn => { ears.push(fn); };
 export const playing = slug => { game = slug; void beat(); };
 export const signIn = () => { if ($('#overlay')) window.open('/signin/?next=/account/', '_blank'); else location.href = '/signin/?next=' + encodeURIComponent(location.pathname + location.search); };   // a running game is not left for it
@@ -62,7 +63,7 @@ async function chooseName() {
   onForm(f, async v => { me = await api('me_update', { p_name: v.name, p_username: v.user }); d.close(); d.remove(); drawAccount(); for (const g of ears) g(me); });
 }
 export async function loadMe() {
-  const s = auth && (await auth.getSession()).data.session, was = me; me = null;
+  const s = auth && (await auth.getSession()).data.session, was = me; me = null; myId = s ? s.user.id : null;
   if (s) try { me = await api('me'); news(me.inbox); } catch (e) { if (e.status === 403) { oops(e); await auth.signOut({ scope: 'local' }); } else oops(e); }
   drawAccount(); if (me && !me.named && !$('dialog') && !document.body.classList.contains('inside')) void chooseName(); if (!!was !== !!me) for (const f of ears) f(me); return me;
 }

@@ -3,7 +3,7 @@
 // Shift and Tab open the overlay over the game: the own lobby, open lobbies, friends and achievements.
 import { hours, html, icon } from './html.js';
 import * as V from './views.js';
-import { $, act, api, connected, CONFIG, lastWord, me, onForm, onJoin, onMe, params, playing, put, toast } from './core.js';
+import { $, act, api, connected, CONFIG, lastWord, me, myId, onForm, onJoin, onMe, params, playing, put, toast } from './core.js';
 
 const MAY = new Set(['lobby_open', 'lobby_list', 'lobby_join', 'lobby_update', 'lobby_send', 'lobby_poll', 'lobby_leave', 'lobby_take', 'achievement_unlock']), NAMED = new Set(['lobby_open', 'lobby_list', 'achievement_unlock']);
 const SEE = [['public', 'Everybody'], ['friends', 'Friends only'], ['private', 'Only with the link']], family = host => host.split('.').slice(-2).join('.');
@@ -14,7 +14,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   // a browser keeps the account away from a frame on somebody else's site
   const near = !inside || family(new URL(origin).hostname) === family(location.hostname);
   el.id = 'overlay'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Friends and lobbies'); document.body.append(el);
-  const player = () => me ? { name: me.name, username: me.username, signedIn: true } : { name: 'Guest', username: null, signedIn: false }, tell = m => win()?.postMessage(m, origin);
+  const player = () => me ? { id: myId, name: me.name, username: me.username, signedIn: true } : { id: null, name: 'Guest', username: null, signedIn: false }, tell = m => win()?.postMessage(m, origin);
   // Which lobby the player is in. The host's own calls bring the news. A guest talks straight to the host and asks the server nothing any more, so this page asks for them
   let guest = null, pin = null, watch = 0, turn = 0, seen = 0; const gone = new Set();   // guest = the ticket we came in with, pin = the lobby the game says we are in, gone = tickets that are over
   const setRoom = (r, t) => { room = r; ticket = t; changed(r, !!t); if (on) drawRoom(); follow(5000); };
