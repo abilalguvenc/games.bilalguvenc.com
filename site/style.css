@@ -3,7 +3,7 @@
 @font-face { font-family: Archivo; src: url(/fonts/archivo-ext.woff2) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0 }
 :root {
   --ground: #221c28; --deep: #18131d; --panel: #2d2635; --raise: #3b3346; --line: #4a4057; --text: #f3eef5; --soft: #bcb1c6;
-  --go: #7be3a4; --go-hot: #9cf0bd; --go-ink: #0f2418; --bad: #ff9a8f; --mixed: #f3c987; --r: 4px;
+  --go: #7be3a4; --go-hot: #9cf0bd; --go-ink: #0f2418; --bad: #ff9a8f; --mixed: #f3c987; --r: 4px; --side: max(1.25rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   color-scheme: dark; accent-color: var(--go);
 }
 * { box-sizing: border-box }
@@ -18,14 +18,14 @@ img, video, iframe { display: block; max-width: 100%; border: 0 } img, video { h
 .row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center }
 
 /* ---------- frame of the page */
-header.site { display: flex; align-items: center; gap: 1.6rem; padding: .7rem max(1.25rem, calc(50vw - 590px)); background: var(--deep) }
+header.site { display: flex; align-items: center; gap: 1.6rem; padding: .7rem max(var(--side), calc(50vw - 590px)); background: var(--deep) }
 .logo { display: flex; align-items: center; text-decoration: none; font-stretch: 116% } .logo svg { width: 26px; margin-right: .6rem } .logo b { font-weight: 780 } .logo span { color: var(--soft) } .logo .free { fill: none; stroke: var(--text); stroke-width: 1.6 } .logo .taken { fill: var(--go) }
 header.site nav { display: flex; gap: .2rem } header.site nav a { padding: .45rem .8rem; text-decoration: none; border-radius: var(--r); font-weight: 560 } header.site nav a:hover { background: var(--panel) } header.site nav a[aria-current] { background: var(--raise) }
 #requests { font-style: normal; background: var(--go); color: var(--go-ink); border-radius: 3px; padding: 0 .4em; margin-left: .4em; font-size: .8rem; font-weight: 700 }
 #account { margin-left: auto; display: flex; gap: 1rem; align-items: center; min-height: 2.4rem } #account > a:not(.button) { text-decoration: none } #account > a:not(.button):hover { text-decoration: underline } .me { display: flex; gap: .5rem; align-items: center; font-weight: 600 } .me span { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-main { width: min(1180px, 100% - 2.5rem); margin: 1.75rem auto 4rem; flex: 1; outline: 0 } main > section, .cols section { margin-top: 2.75rem } main > section:first-child { margin-top: 0 } main > h1 { margin-bottom: 1.25rem }
+main { width: min(1180px, 100% - 2 * var(--side)); margin: 1.75rem auto 4rem; flex: 1; outline: 0 } main > section, .cols section { margin-top: 2.75rem } main > section:first-child { margin-top: 0 } main > h1 { margin-bottom: 1.25rem }
 section > header, .cols section > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1.5rem; margin-bottom: .9rem } section > h2 { margin-bottom: .8rem }
-footer.site { background: var(--deep); padding: 1.6rem max(1.25rem, calc(50vw - 590px)); color: var(--soft); font-size: .92rem; display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between } footer.site nav { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem }
+footer.site { background: var(--deep); padding: 1.6rem max(var(--side), calc(50vw - 590px)); color: var(--soft); font-size: .92rem; display: flex; flex-wrap: wrap; gap: .6rem 2rem; justify-content: space-between } footer.site nav { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem }
 
 /* ---------- things to press and to fill in */
 .button { display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 2.5rem; padding: .4rem 1rem; border: 0; border-radius: var(--r); background: var(--raise); color: var(--text); font: inherit; font-weight: 620; line-height: 1.2; text-decoration: none; text-align: center; cursor: pointer; transition: background-color .12s }
@@ -74,8 +74,8 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid var(--l
 #toasts { position: fixed; right: max(1rem, env(safe-area-inset-right, 0px)); bottom: 1rem; z-index: 20; display: grid; gap: .6rem; width: min(23rem, 100% - 2rem) } .toast { background: var(--raise); border-radius: 6px; padding: .9rem 1.1rem; box-shadow: 0 8px 30px #0008; animation: in .18s ease-out } body:has(.playtop) #toasts { top: 3.6rem; bottom: auto } .toast.bad { box-shadow: inset 4px 0 var(--bad), 0 8px 30px #0008 } .toast .row:not(:empty) { margin-top: .7rem } .won { display: flex; gap: .8rem; align-items: center } .won .icon { width: 2.2rem; height: 2.2rem; fill: var(--go) } @keyframes in { from { transform: translateY(12px); opacity: 0 } }
 
 /* ---------- while a game runs */
-/* the page of a game takes the whole glass and keeps clear of the notch itself: Chrome on an iPhone held sideways cuts too much off otherwise. --tall comes from play.js */
-.playing { height: max(100dvh, var(--tall, 0px)); overflow: hidden; padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px) } .playing :is(header.site, footer.site) { display: none } .playing main { width: 100%; margin: 0; min-height: 0; display: flex; flex-direction: column } .playing .wait { margin: auto } .playtop { display: flex; align-items: center; gap: .9rem; padding: .3rem .8rem; background: var(--deep); font-size: .94rem; white-space: nowrap } .playtop .button { min-height: 2.1rem; padding: .2rem .8rem } .playtop .icon { width: 1.2rem; height: 1.2rem } .playtop .gap { flex: 1 } #room { display: flex; gap: .6rem; align-items: center; color: var(--soft) } #room b { color: var(--text); letter-spacing: .06em } .playtop [data-do=mute] { min-width: 6.8rem } #hint { color: var(--soft); overflow: hidden; text-overflow: ellipsis }
+/* all pages take the whole glass and keep clear of the notch themselves (--side): Chrome on an iPhone held sideways cuts too much off otherwise. A game is pinned to the glass, the same way as Last Post does it on its own address. No dvh here, Chrome is late with it. --tall comes from play.js */
+html:has(.playing), .playing { height: 100%; min-height: 0; overflow: hidden } .playing :is(header.site, footer.site) { display: none } .playing main { position: fixed; top: 0; left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); width: auto; height: max(100%, var(--tall, 0px)); margin: 0; min-height: 0; display: flex; flex-direction: column } .playing .wait { margin: auto } .playtop { display: flex; align-items: center; gap: .9rem; padding: .3rem .8rem; background: var(--deep); font-size: .94rem; white-space: nowrap } .playtop .button { min-height: 2.1rem; padding: .2rem .8rem } .playtop .icon { width: 1.2rem; height: 1.2rem } .playtop .gap { flex: 1 } #room { display: flex; gap: .6rem; align-items: center; color: var(--soft) } #room b { color: var(--text); letter-spacing: .06em } .playtop [data-do=mute] { min-width: 6.8rem } #hint { color: var(--soft); overflow: hidden; text-overflow: ellipsis }
 #frame { flex: 1; min-height: 0; background: #000 } #frame iframe { width: 100%; height: 100% } :root:fullscreen .playtop { display: none } :root:-webkit-full-screen .playtop { display: none }
 /* a phone held sideways has no room for the bar. Upright it is there again */
 @media (orientation: landscape) and (hover: none) and (pointer: coarse) and (max-height: 560px) { .playtop { display: none } }
