@@ -10,6 +10,16 @@ const newest = async url => { try { const r = await fetch(url, { method: 'HEAD',
 
 // Chrome on an iPhone is late with the new size after a turn, and does not always tell
 const tall = () => document.documentElement.style.setProperty('--tall', innerHeight + 'px'), late = () => { for (const ms of [150, 500, 1200]) setTimeout(tall, ms); };
+// Chrome on an iPhone often keeps the height it had upright after a turn, and paints the rest grey. It only works it out again for a new page, a change of the viewport tag or a scroll by hand.
+// So: change the tag and change it back. If that was not enough, load the page again, or offer it when somebody is playing already. The same stands in glass.ts of Last Post
+const short = () => innerWidth > innerHeight && Math.min(screen.width, screen.height) - innerHeight > 90 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || ''), nap = ms => new Promise(r => setTimeout(r, ms));
+let turns = 0, offer = null; const again = () => { try { sessionStorage.setItem('turned', Date.now()); } catch { return; } location.reload(); };
+const heal = async () => {
+  const my = ++turns, tag = $('meta[name=viewport]'); await nap(500); if (my !== turns) return;
+  tag.content = 'width=device-width, initial-scale=1'; await nap(120); tag.content = 'width=device-width, initial-scale=1, viewport-fit=cover'; await nap(500); tall(); await nap(500); tall(); if (!short()) { offer?.remove(); offer = null; return; } if (my !== turns) return;
+  let last = 0; try { last = +sessionStorage.getItem('turned') || 0; } catch { /* then it only offers */ } if (Date.now() - last > 20000 && navigator.userActivation && !navigator.userActivation.hasBeenActive) return again();   // nobody has touched the game yet
+  if (offer) return; const b = offer = document.createElement('button'); b.type = 'button'; b.id = 'cut'; b.className = 'button go'; b.textContent = 'Picture cut off? Tap to load the game again'; b.onclick = again; document.body.append(b); await nap(15000); b.remove(); if (offer === b) offer = null;
+};
 // #size at the end of the address shows what the browser says about the screen, for a phone nobody here has
 const sizes = () => {
   const e = document.createElement('pre'); e.id = 'size'; e.style.cssText = 'position:fixed;left:50%;top:0;z-index:99;margin:0;padding:4px 8px;font:12px/1.3 monospace;pointer-events:none'; document.body.append(e);
@@ -18,7 +28,7 @@ const sizes = () => {
 };
 
 export async function play() {
-  tall(); late(); addEventListener('resize', tall); addEventListener('orientationchange', late); addEventListener('pageshow', late); if (location.hash === '#size') sizes();
+  tall(); late(); addEventListener('resize', tall); addEventListener('orientationchange', late); addEventListener('pageshow', late); if (location.hash === '#size') sizes(); if (/iPhone.*CriOS/.test(navigator.userAgent)) matchMedia('(orientation: landscape)').addEventListener('change', heal);
   const slug = params.get('g') || ''; let g;
   try { g = connected ? await api('game_get', { p_slug: slug }) : (await fetch('/catalog.json').then(r => r.json())).find(x => x.slug === slug); } catch (e) { document.body.classList.remove('playing'); return e.status === 404 ? gone(e.message) : oops(e); } if (!g) { document.body.classList.remove('playing'); return gone('There is no game here.'); }
   const url = new URL(g.url), origin = url.origin; if (!/^https?:$/.test(url.protocol) || origin === location.origin) { document.body.classList.remove('playing'); return gone('This game has no address of its own.'); }
