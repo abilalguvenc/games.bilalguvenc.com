@@ -9,7 +9,7 @@ const MAY = new Set(['lobby_open', 'lobby_list', 'lobby_join', 'lobby_update', '
 const SEE = [['public', 'Everybody'], ['friends', 'Friends only'], ['private', 'Only with the link']], family = host => host.split('.').slice(-2).join('.');
 
 // win = gives the window of the game, frame = its frame when it sits in this page, inside = this page sits in the game, changed = the lobby is another one, sound = the game says it can be muted
-export function serve({ g, win, origin, code = null, frame = null, inside = false, changed = () => {}, sound = () => {} }) {
+export function serve({ g, win, origin, code = null, frame = null, inside = false, changed = () => {}, sound = () => {}, named = () => {} }) {
   const open = new Set(), asked = new Set(), last = {}, el = document.createElement('div'); let live = !inside, room = null, ticket = null, on = false, timer = 0, all = false;   // open = tickets of this game, ticket = the one that runs our own lobby
   // a browser keeps the account away from a frame on somebody else's site
   const near = !inside || family(new URL(origin).hostname) === family(location.hostname);
@@ -87,7 +87,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   const greet = () => { tell({ games: 'welcome', player: player(), lobby: code, online: connected }); const had = code; code = null; return had; };
   addEventListener('message', async e => {
     if (e.source !== win() || e.origin !== origin || !e.data || typeof e.data !== 'object') return; const d = e.data;
-    if (d.games === 'hello') { for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
+    if (d.games === 'hello') { named(typeof d.version === 'string' ? d.version.trim().slice(0, 20) : ''); for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
     else if (d.games === 'overlay' || d.games === 'invite') void show();
     else if (d.games === 'sound') sound(typeof d.on === 'boolean' ? d.on : null);   // on = they changed it in the game itself
     else if (d.games === 'in') { if (ticket) return; if (!/^[A-Za-z0-9]{4,12}$/.test(d.code || '')) none(); else { pin = d.code; if (room?.code === pin) follow(1200); else void look(1200); } }   // the host tells the server at the same moment, so ask a little later once more
