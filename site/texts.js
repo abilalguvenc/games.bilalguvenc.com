@@ -52,6 +52,7 @@ hub.on('mute',    muted => game.volume(muted ? 0 : 1)); // the site shows a mute
 hub.on('join',    code => startAsGuest(code));         // they pressed Join. Without this the game starts again with the code
 room.on('update', lobby => show(lobby.visibility));    // they changed who can join
 
+hub.mute(true);                                        // your own mute switch was used: the button follows
 hub.overlay();                                         // open it from a button of yours
 GamesSDK.init({ game: 'my-game', overlay: false });    // if your game needs Shift and Tab itself`)}
   <p>On your own page the SDK loads a hidden frame of this site for it. Browsers do not let that frame reach the account if your page is on another domain. Then people play as guests there, and the overlay offers to open the game here. The name of a signed-in player comes with <code>hub.on('player')</code> a moment after the start.</p>

@@ -172,6 +172,8 @@
       overlay: () => show(), get hasOverlay() { return linked; },
       // only with your own network code: which lobby the player is in as a guest, null when they leave it
       inLobby: code => at(code),
+      // for a mute switch of your own: the button in the bar over the game follows it
+      mute(on) { if (inPortal) post({ games: 'sound', on: !!on }); },
       // true the first time, false if the player had it already or is not signed in. Never throws: a game must not stop because of an achievement
       async unlock(key) { if (!linked || !player.signedIn) return false; try { return (await call('achievement_unlock', { p_game: game, p_key: key })).new; } catch (e) { console.warn('Achievement ' + key + ': ' + e.message); return false; } },
     };

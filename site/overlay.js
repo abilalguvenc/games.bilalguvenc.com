@@ -89,7 +89,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
     if (e.source !== win() || e.origin !== origin || !e.data || typeof e.data !== 'object') return; const d = e.data;
     if (d.games === 'hello') { for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
     else if (d.games === 'overlay' || d.games === 'invite') void show();
-    else if (d.games === 'sound') sound();
+    else if (d.games === 'sound') sound(typeof d.on === 'boolean' ? d.on : null);   // on = they changed it in the game itself
     else if (d.games === 'in') { if (ticket) return; if (!/^[A-Za-z0-9]{4,12}$/.test(d.code || '')) none(); else { pin = d.code; if (room?.code === pin) follow(1200); else void look(1200); } }   // the host tells the server at the same moment, so ask a little later once more
     else if (d.games === 'go' && !inside && /^[A-Za-z0-9]{4,12}$/.test(d.code)) location.href = V.playLink(g.slug, d.code);   // the game cannot change the lobby by itself: start it again with the code
     else if (d.games === 'call') try { tell({ games: 'answer', id: d.id, value: await call(d.fn, d.args) }); } catch (x) { tell({ games: 'answer', id: d.id, error: { message: x.message, status: x.status || 0 } }); }

@@ -29,6 +29,7 @@ export interface Hub {
   on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open
   on(name: 'mute', fn: (muted: boolean) => void): () => void;           // silence everything, voices too. Only a game that listens gets the mute button in the bar of the site
   on(name: 'join', fn: (code: string) => void): () => void;             // they pressed Join in the overlay. Without a listener the game starts again with the code
+  mute(on: boolean): void;                                              // your game has a mute switch of its own and somebody used it: the button in the bar follows
   overlay(): boolean; readonly hasOverlay: boolean;                     // opens it, like Shift and Tab
   inLobby(code: string | null): void;                                   // only with signalOnly: the lobby this guest is in, null when they leave. The site shows it
   lobbies(o?: { sameVersion?: boolean }): Promise<Lobby[]>; host(o?: HostOptions): Promise<HostRoom>;
