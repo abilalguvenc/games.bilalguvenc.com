@@ -65,7 +65,7 @@ Somebody who publishes a game can link their account with EasyQA, under Account 
 
 It is OAuth with PKCE. EasyQA knows this site by its name and the address `https://games.bilalguvenc.com/easyqa/`, both stand in its code (`packages/shared/src/schemas/s1/connections.ts`). The database talks to `api.easyqa.io` itself (extension `http`), so the access never reaches a browser, and it keeps the numbers for five minutes. On your computer nobody can press Allow for `localhost`, the tests stand in for EasyQA.
 
-A database from before this needs the files `20261225000000_easyqa.sql` and `20261226000000_easyqa_account.sql` from `supabase/migrations`, once each and in this order. After them comes `20261227000000_github.sql`, for the games from GitHub.
+A database from before this needs the files `20261225000000_easyqa.sql` and `20261226000000_easyqa_account.sql` from `supabase/migrations`, once each and in this order. After them comes `20261227000000_github.sql`, for the games from GitHub, and `20261228000000_lobby_take.sql`, with which a lobby goes to another host.
 
 ## What is where
 

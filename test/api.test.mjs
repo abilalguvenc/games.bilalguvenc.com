@@ -27,7 +27,7 @@ test('nobody reaches a table, and guests reach nothing personal', async () => {
   for (const f of ['me', 'library', 'friends_list', 'my_games', 'admin_queue', 'beat', 'account_delete']) await fails(rpc(null, f), '42501');
   // whatever is added later: a function in public that a guest may call has to be on this list
   const open = (await db.query("select p.proname as n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') order by 1")).rows.map(r => r.n);
-  assert.deepEqual(open, ['game_get', 'games_list', 'lobby_find', 'lobby_join', 'lobby_leave', 'lobby_list', 'lobby_open', 'lobby_poll', 'lobby_send', 'lobby_update', 'profile_get', 'reviews_list']);
+  assert.deepEqual(open, ['game_get', 'games_list', 'lobby_find', 'lobby_join', 'lobby_leave', 'lobby_list', 'lobby_open', 'lobby_poll', 'lobby_send', 'lobby_take', 'lobby_update', 'profile_get', 'reviews_list']);
 });
 
 test('names: unique, clean and in one line', async () => {
@@ -49,6 +49,17 @@ test('a guest opens a lobby, another guest joins, and both exchange their codes'
   assert.equal((await rpc(null, 'lobby_update', { p_ticket: h.ticket, p_players: 4, p_state: 'playing' })).players, 4); await fails(rpc(null, 'lobby_join', { p_code: h.lobby.code }), 'PT409');
   await rpc(null, 'lobby_leave', { p_ticket: g.ticket }); assert.equal((await rpc(null, 'lobby_poll', { p_ticket: h.ticket, p_after: m[0].id })).messages[0].kind, 'leave');
   await rpc(null, 'lobby_leave', { p_ticket: h.ticket }); await fails(rpc(null, 'lobby_poll', { p_ticket: other.ticket }), 'PT410'); assert.equal((await rpc(null, 'lobby_list')).length, 0);
+});
+
+test('a lobby changes hands: same code, new host, and the old ticket is worth nothing', async () => {
+  const h = await rpc(ann, 'lobby_open', { p_game: 'last-post', p_visibility: 'friends', p_max: 4 }), g = await rpc(null, 'lobby_join', { p_code: h.lobby.code, p_name: 'Two' }); await rpc(ann, 'lobby_update', { p_ticket: h.ticket, p_players: 3 });
+  await fails(rpc(null, 'lobby_take', { p_ticket: g.ticket }), 'PT410'); await rpc(bob, 'lobby_open', { p_game: 'last-post' });
+  const t = await rpc(bob, 'lobby_take', { p_ticket: h.ticket }); assert.equal(t.lobby.code, h.lobby.code); assert.equal(t.lobby.host.username, 'bob'); assert.equal(t.lobby.players, 3); assert.equal(t.lobby.visibility, 'friends'); assert.equal(t.peer, h.peer); assert.notEqual(t.ticket, h.ticket);
+  assert.equal((await db.query('select count(*)::int as n from app.lobbies')).rows[0].n, 1, 'one lobby per person and game');
+  await fails(rpc(ann, 'lobby_update', { p_ticket: h.ticket, p_players: 1 }), 'PT410'); await fails(rpc(ann, 'lobby_take', { p_ticket: h.ticket }), 'PT410'); await rpc(ann, 'lobby_leave', { p_ticket: h.ticket }); assert.ok(await rpc(null, 'lobby_find', { p_code: h.lobby.code }), 'the old host cannot close it');
+  await rpc(null, 'lobby_send', { p_ticket: g.ticket, p_data: 'hello' }); assert.equal((await rpc(bob, 'lobby_poll', { p_ticket: t.ticket })).messages.at(-1).data, 'hello', 'the post box goes along');
+  const w = await rpc(null, 'lobby_take', { p_ticket: t.ticket, p_name: 'Wanda' }); assert.equal(w.lobby.visibility, 'private', 'without an account it is not for friends, and not for everybody either'); assert.equal(w.lobby.host.name, 'Wanda'); assert.equal((await rpc(null, 'lobby_list')).length, 0);
+  await rpc(null, 'lobby_leave', { p_ticket: w.ticket }); await fails(rpc(null, 'lobby_find', { p_code: h.lobby.code }), 'PT404');
 });
 
 test('a lobby whose host is gone disappears, one that is polled stays', async () => {

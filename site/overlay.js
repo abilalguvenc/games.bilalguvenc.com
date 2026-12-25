@@ -5,7 +5,7 @@ import { hours, html, icon } from './html.js';
 import * as V from './views.js';
 import { $, act, api, connected, CONFIG, lastWord, me, onForm, onJoin, onMe, params, playing, put, toast } from './core.js';
 
-const MAY = new Set(['lobby_open', 'lobby_list', 'lobby_join', 'lobby_update', 'lobby_send', 'lobby_poll', 'lobby_leave', 'achievement_unlock']), NAMED = new Set(['lobby_open', 'lobby_list', 'achievement_unlock']);
+const MAY = new Set(['lobby_open', 'lobby_list', 'lobby_join', 'lobby_update', 'lobby_send', 'lobby_poll', 'lobby_leave', 'lobby_take', 'achievement_unlock']), NAMED = new Set(['lobby_open', 'lobby_list', 'achievement_unlock']);
 const SEE = [['public', 'Everybody'], ['friends', 'Friends only'], ['private', 'Only with the link']], family = host => host.split('.').slice(-2).join('.');
 
 // win = gives the window of the game, frame = its frame when it sits in this page, inside = this page sits in the game, changed = the lobby is another one, sound = the game says it can be muted
@@ -30,7 +30,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
     if (!MAY.has(fn)) throw Object.assign(new Error('A game may not call ' + fn + '.'), { status: 403 }); const a = {}; for (const [k, v] of Object.entries(args || {})) if (/^p_[a-z]+$/.test(k)) a[k] = v; if (NAMED.has(fn)) a.p_game = g.slug;
     const t = a.p_ticket, my = ++turn; if (fn === 'lobby_leave') { gone.add(t); if (t === ticket) none(); else if (t === guest) { guest = null; if (!pin) none(); } }
     let r; try { r = await api(fn, a); } catch (e) { if (e.status === 410 && t) { open.delete(t); gone.add(t); if (t === ticket || (t === guest && !pin)) none(); } throw e; }
-    if (fn === 'lobby_open') { open.add(r.ticket); asked.clear(); pin = guest = null; seen = my; setRoom(r.lobby, r.ticket); } else if (fn === 'lobby_join') { open.add(r.ticket); pin = null; guest = r.ticket; setRoom(r.lobby, null); }
+    if (fn === 'lobby_open' || fn === 'lobby_take') { open.add(r.ticket); asked.clear(); pin = guest = null; seen = my; setRoom(r.lobby, r.ticket); } else if (fn === 'lobby_join') { open.add(r.ticket); pin = null; guest = r.ticket; setRoom(r.lobby, null); }
     else if (fn === 'lobby_update') { if (!gone.has(t)) { open.add(t); if (my > seen) { seen = my; setRoom(r, t); } } }   // answers can overtake each other, the last question counts
     else if (fn === 'lobby_leave') open.delete(t);
     else if (fn === 'achievement_unlock' && r.new) toast(html`<span class="won">${icon('medal')}<span><b>${r.name}</b><br>${r.about}</span></span>`, { ms: 7000 }); return r;
@@ -90,6 +90,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
     if (d.games === 'hello') { named(typeof d.version === 'string' ? d.version.trim().slice(0, 20) : ''); for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
     else if (d.games === 'overlay' || d.games === 'invite') void show();
     else if (d.games === 'sound') sound(typeof d.on === 'boolean' ? d.on : null);   // on = they changed it in the game itself
+    else if (d.games === 'passed') { open.delete(d.ticket); gone.add(d.ticket); if (d.ticket === ticket) none(); }   // the lobby goes on with another host: leaving it must not close it
     else if (d.games === 'in') { if (ticket) return; if (!/^[A-Za-z0-9]{4,12}$/.test(d.code || '')) none(); else { pin = d.code; if (room?.code === pin) follow(1200); else void look(1200); } }   // the host tells the server at the same moment, so ask a little later once more
     else if (d.games === 'go' && !inside && /^[A-Za-z0-9]{4,12}$/.test(d.code)) location.href = V.playLink(g.slug, d.code);   // the game cannot change the lobby by itself: start it again with the code
     else if (d.games === 'call') try { tell({ games: 'answer', id: d.id, value: await call(d.fn, d.args) }); } catch (x) { tell({ games: 'answer', id: d.id, error: { message: x.message, status: x.status || 0 } }); }

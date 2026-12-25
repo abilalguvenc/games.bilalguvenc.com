@@ -74,15 +74,15 @@
     const at = code => { here = code || null; if (linked) post({ games: 'in', code: here }); };
 
     // The post box of one lobby. hear gets every message, gone is called once when the lobby is closed
-    const mail = (ticket, hear, gone, every) => {
-      let after = 0, over = false, timer = 0, misses = 0;
+    const mail = (ticket, hear, gone, every, from = 0) => {
+      let after = from, over = false, timer = 0, misses = 0;
       const turn = async () => {
         clearTimeout(timer); if (over) return;
         try { const r = await call('lobby_poll', { p_ticket: ticket, p_after: after }); misses = 0; for (const m of r.messages) { after = m.id; if (!over) hear(m); } }
         catch (e) { if (over) return; if (e.status === 410 || ++misses > 10) { over = true; gone(e); return; } }
         if (!over) timer = setTimeout(turn, every() * (1 + misses));
       };
-      timer = setTimeout(turn, 0); return { stop() { over = true; clearTimeout(timer); }, soon() { if (!over) { clearTimeout(timer); timer = setTimeout(turn, 50); } } };
+      timer = setTimeout(turn, 0); return { get after() { return after; }, stop() { over = true; clearTimeout(timer); }, soon() { if (!over) { clearTimeout(timer); timer = setTimeout(turn, 50); } } };
     };
     // One other person at the far end of the post box. Texts only, until there is a direct line
     const makeLine = (id, who, send) => {
@@ -124,7 +124,16 @@
 
     async function host({ maxPlayers = 2, title = '', detail = '', visibility = 'public', state = 'waiting', signalOnly = false, iceServers, name: as } = {}) {
       const r = await call('lobby_open', { p_game: game, p_name: as || player.name || name, p_title: title, p_max: maxPlayers, p_visibility: visibility, p_version: version, p_detail: detail, p_state: state });
-      const ev = events(), room = base(r, ev, true), lines = new Map(), players = new Map(), dialing = new Set(); let max = maxPlayers, count = 1, gone = false;
+      return run(r, { max: maxPlayers, count: 1, signalOnly, iceServers });
+    }
+    // Another player hands over the lobby. key = what their room.handOver() gave. The code, the link and the players stay, from now on this one is the host
+    async function takeOver(key, { signalOnly = false, iceServers, name: as } = {}) {
+      const [ticket, after] = String(key).split('.'), r = await call('lobby_take', { p_ticket: ticket, p_name: as || player.name || name });
+      return run(r, { max: r.lobby.max_players, count: signalOnly ? r.lobby.players : 1, after: +after || 0, signalOnly, iceServers });
+    }
+    // everything the host of a lobby does
+    function run(r, { max, count, after = 0, signalOnly, iceServers }) {
+      const ev = events(), room = base(r, ev, true), lines = new Map(), players = new Map(), dialing = new Set(); let gone = false;
       const seats = () => { const n = 1 + players.size; if (!signalOnly && n !== count && !gone) room.update({ players: n }).catch(() => {}); };
       const dial = async line => {
         const no = why => line.send(JSON.stringify({ no: why })).catch(() => {}); if (1 + players.size + dialing.size >= max) { await no('This lobby is full.'); return; } dialing.add(line.id);
@@ -134,12 +143,14 @@
       const box = mail(r.ticket, m => {
         if (m.kind === 'join') { const line = makeLine(m.from, JSON.parse(m.data), t => call('lobby_send', { p_ticket: r.ticket, p_to: m.from, p_data: t })); lines.set(m.from, line); if (signalOnly) ev.say('guest', line); else void dial(line); }
         else { const line = lines.get(m.from); if (!line) return; if (m.kind === 'data') line.put(m.data); else { line.end(new GamesError('This player has left.')); lines.delete(m.from); } }
-      }, e => { gone = true; open.delete(own); ev.say('closed', e); }, () => dialing.size || (signalOnly && lines.size && count < max) ? 900 : count >= max ? 15000 : 2000);
+      }, e => { gone = true; open.delete(own); ev.say('closed', e); }, () => dialing.size || (signalOnly && lines.size && count < max) ? 900 : count >= max ? 15000 : 2000, after);
       const own = { leave(last) { if (gone) return; gone = true; rooms.delete(entry); box.stop(); (last && !inPortal ? rpc('lobby_leave', { p_ticket: r.ticket }, true) : call('lobby_leave', { p_ticket: r.ticket })).catch(() => {}); } }; open.add(own);
       const entry = { room, ev }; rooms.add(entry); Object.defineProperty(room, 'players', { get: () => [...players.values()].map(l => l.p) });
       return Object.assign(room, {
         send(data, o) { for (const l of players.values()) l.p.send(data, o); },
         async update({ players: n, maxPlayers: m, state: s, title: t, detail: d, visibility: v } = {}) { if (n !== undefined) count = n; if (m !== undefined) max = m; room.lobby = await call('lobby_update', { p_ticket: r.ticket, p_players: n ?? null, p_max: m ?? null, p_state: s ?? null, p_title: t ?? null, p_detail: d ?? null, p_visibility: v ?? null }); box.soon(); if (v && room.lobby.visibility !== v) throw new GamesError('This lobby was opened without an account. Open it again to have it for friends only.', 401); return room.lobby; },
+        // gives the lobby to another player: send them the key, over your own line to them, and they call hub.takeOver(key). This room is over then, the lobby is not. The key is a secret
+        handOver() { if (gone) throw new GamesError('This lobby is closed.', 410); gone = true; rooms.delete(entry); open.delete(own); box.stop(); if (linked) post({ games: 'passed', ticket: r.ticket }); return r.ticket + '.' + box.after; },
         // takes the lobby off the list. The players stay connected
         closeLobby() { own.leave(); open.delete(own); },
         close() { own.leave(); open.delete(own); for (const l of [...players.values()]) l.drop(); },
@@ -167,7 +178,7 @@
       on(name, fn) { const off = own.on(name, fn); if (name === 'mute' && inPortal) post({ games: 'sound' }); return off; },
       joinCode: inPortal ? w.lobby : new URLSearchParams(location.search).get('lobby') || null,
       lobbies: async ({ sameVersion = false } = {}) => (await call('lobby_list', { p_game: game })).filter(l => !sameVersion || l.version === version),
-      host, join,
+      host, join, takeOver,
       // opens the overlay, like Shift and Tab. false = it is not there (yet)
       overlay: () => show(), get hasOverlay() { return linked; },
       // only with your own network code: which lobby the player is in as a guest, null when they leave it

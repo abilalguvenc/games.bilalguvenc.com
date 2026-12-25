@@ -18,6 +18,7 @@ export interface HostRoom extends Room {
   readonly players: Player[]; send(data: Data, o?: SendOptions): void;
   update(o: { players?: number; maxPlayers?: number; state?: Lobby['state']; title?: string; detail?: string; visibility?: Lobby['visibility'] }): Promise<Lobby>;
   closeLobby(): void;
+  handOver(): string;                   // for games with their own network code: gives the lobby away. Send the key to one player, they call hub.takeOver(key). It is a secret and works once
   on(name: 'player' | 'leave', fn: (p: Player) => void): () => void; on(name: 'update', fn: (lobby: Lobby) => void): () => void;   // update: the player changed the lobby in the overlay
   on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'guest', fn: (line: Line) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void;
 }
@@ -33,6 +34,7 @@ export interface Hub {
   overlay(): boolean; readonly hasOverlay: boolean;                     // opens it, like Shift and Tab
   inLobby(code: string | null): void;                                   // only with signalOnly: the lobby this guest is in, null when they leave. The site shows it
   lobbies(o?: { sameVersion?: boolean }): Promise<Lobby[]>; host(o?: HostOptions): Promise<HostRoom>;
+  takeOver(key: string, o?: Pick<HostOptions, 'signalOnly' | 'iceServers' | 'name'>): Promise<HostRoom>;   // go on with the lobby of a host who leaves: same code, same link
   join(code: string, o: { signalOnly: true; name?: string }): Promise<SignalRoom>; join(code: string, o?: { iceServers?: RTCIceServer[]; name?: string }): Promise<GuestRoom>;
   unlock(key: string): Promise<boolean>;
 }
