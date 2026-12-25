@@ -48,6 +48,7 @@ room.on('closed',  why => alert(why.message));`)}
 
   <h2 id="shift-tab">The overlay</h2><p>Shift and Tab open it over your game, inside this site and on your own page: the player's lobby, all open lobbies, friends, invitations and achievements. You do nothing for it. A good game stops while it is open, and lets people join without a restart:</p>
   ${code(`hub.on('overlay', open => open ? game.pause() : game.resume());
+hub.on('mute',    muted => game.volume(muted ? 0 : 1)); // the site shows a mute button over your game if you have this line
 hub.on('join',    code => startAsGuest(code));         // they pressed Join. Without this the game starts again with the code
 room.on('update', lobby => show(lobby.visibility));    // they changed who can join
 

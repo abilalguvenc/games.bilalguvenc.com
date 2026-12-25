@@ -51,6 +51,7 @@ const room = await hub.host({ maxPlayers: 4 });
 room.on('player', p => p.send('hello ' + p.name));
 hub.unlock('first-win');
 hub.on('overlay', open => open ? pause() : resume());   // Shift and Tab
+hub.on('mute', muted => volume(muted ? 0 : 1));         // puts a mute button into the bar over the game
 ```
 
 A game with the SDK also has the overlay: Shift and Tab open friends, lobbies and achievements over it. Inside the site the page around the game draws it. On the game's own address the SDK loads the hidden page `/overlay/`, which answers only to the address the game is registered with. On a subdomain of the same domain the account reaches the game there too, on other domains browsers keep it away and people play as guests.

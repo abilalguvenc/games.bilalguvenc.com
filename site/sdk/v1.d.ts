@@ -27,6 +27,7 @@ export interface Hub {
   readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean }; readonly joinCode: string | null;
   on(name: 'player', fn: (p: Hub['player']) => void): () => void;       // somebody signed in or out. On your own page the account arrives a moment after init
   on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open
+  on(name: 'mute', fn: (muted: boolean) => void): () => void;           // silence everything, voices too. Only a game that listens gets the mute button in the bar of the site
   on(name: 'join', fn: (code: string) => void): () => void;             // they pressed Join in the overlay. Without a listener the game starts again with the code
   overlay(): boolean; readonly hasOverlay: boolean;                     // opens it, like Shift and Tab
   inLobby(code: string | null): void;                                   // only with signalOnly: the lobby this guest is in, null when they leave. The site shows it

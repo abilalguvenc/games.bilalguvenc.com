@@ -8,8 +8,8 @@ import { $, act, api, connected, CONFIG, lastWord, me, onForm, onJoin, onMe, par
 const MAY = new Set(['lobby_open', 'lobby_list', 'lobby_join', 'lobby_update', 'lobby_send', 'lobby_poll', 'lobby_leave', 'achievement_unlock']), NAMED = new Set(['lobby_open', 'lobby_list', 'achievement_unlock']);
 const SEE = [['public', 'Everybody'], ['friends', 'Friends only'], ['private', 'Only with the link']], family = host => host.split('.').slice(-2).join('.');
 
-// win = gives the window of the game, frame = its frame when it sits in this page, inside = this page sits in the game, changed = the lobby is another one
-export function serve({ g, win, origin, code = null, frame = null, inside = false, changed = () => {} }) {
+// win = gives the window of the game, frame = its frame when it sits in this page, inside = this page sits in the game, changed = the lobby is another one, sound = the game says it can be muted
+export function serve({ g, win, origin, code = null, frame = null, inside = false, changed = () => {}, sound = () => {} }) {
   const open = new Set(), asked = new Set(), last = {}, el = document.createElement('div'); let live = !inside, room = null, ticket = null, on = false, timer = 0, all = false;   // open = tickets of this game, ticket = the one that runs our own lobby
   // a browser keeps the account away from a frame on somebody else's site
   const near = !inside || family(new URL(origin).hostname) === family(location.hostname);
@@ -89,6 +89,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
     if (e.source !== win() || e.origin !== origin || !e.data || typeof e.data !== 'object') return; const d = e.data;
     if (d.games === 'hello') { for (const t of open) { gone.add(t); lastWord('lobby_leave', { p_ticket: t }); } open.clear(); none();   /* the game starts (again): its old lobby is over */ if (!live) { live = true; if (me) playing(g.slug); } if (greet()) history.replaceState(null, '', V.playLink(g.slug)); }
     else if (d.games === 'overlay' || d.games === 'invite') void show();
+    else if (d.games === 'sound') sound();
     else if (d.games === 'in') { if (ticket) return; if (!/^[A-Za-z0-9]{4,12}$/.test(d.code || '')) none(); else { pin = d.code; if (room?.code === pin) follow(1200); else void look(1200); } }   // the host tells the server at the same moment, so ask a little later once more
     else if (d.games === 'go' && !inside && /^[A-Za-z0-9]{4,12}$/.test(d.code)) location.href = V.playLink(g.slug, d.code);   // the game cannot change the lobby by itself: start it again with the code
     else if (d.games === 'call') try { tell({ games: 'answer', id: d.id, value: await call(d.fn, d.args) }); } catch (x) { tell({ games: 'answer', id: d.id, error: { message: x.message, status: x.status || 0 } }); }
@@ -96,7 +97,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   addEventListener('pagehide', () => { for (const t of open) lastWord('lobby_leave', { p_ticket: t }); });
   onJoin((slug, c) => { if (slug === g.slug) enter(c); else window.open(V.playLink(slug, c), '_blank'); });
   onMe(() => { tell({ games: 'player', player: player() }); if (me && live) playing(g.slug); if (on) void refresh(true); }); if (me && live) playing(g.slug);   // live = the game has answered. Somebody else's page around this one stays without an answer
-  return { show, greet };
+  return { show, greet, mute: on => tell({ games: 'mute', on }) };
 }
 
 // the page /overlay/: it is empty until the game asks for it. Only the address the game is registered with gets an answer, the browser sees to that

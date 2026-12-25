@@ -59,6 +59,7 @@
       else if (d.games === 'player') { player = d.player; own.say('player', player); }
       else if (d.games === 'welcome' && frame && !linked) { linked = d.online; if (linked) { post({ games: 'hello', game }); if (here) at(here); } if (d.player.signedIn) { player = d.player; own.say('player', player); } }
       else if (d.games === 'overlay') cover(!!d.on);
+      else if (d.games === 'mute') now(own, 'mute', !!d.on);
       else if (d.games === 'frame') { corner = Math.min(600, Math.max(0, +d.h || 0)); look(); if (!corner && !up) back(); }
       else if (d.games === 'lobby') { for (const r of rooms) if (r.room.code === d.lobby.code) { r.room.lobby = d.lobby; now(r.ev, 'update', d.lobby); } }
       else if (d.games === 'join') { back(); if (own.has('join')) own.say('join', d.code); else if (inPortal) post({ games: 'go', code: d.code }); else { const u = new URL(location.href); u.searchParams.set('lobby', d.code); location.href = u.href; } }
@@ -161,7 +162,9 @@
     }
 
     return {
-      inPortal, online: inPortal ? w.online : !!CONFIG.url, on: own.on, get player() { return player; },
+      inPortal, online: inPortal ? w.online : !!CONFIG.url, get player() { return player; },
+      // whoever listens to 'mute' gets a mute button in the bar over the game, and hears at once how it stands
+      on(name, fn) { const off = own.on(name, fn); if (name === 'mute' && inPortal) post({ games: 'sound' }); return off; },
       joinCode: inPortal ? w.lobby : new URLSearchParams(location.search).get('lobby') || null,
       lobbies: async ({ sameVersion = false } = {}) => (await call('lobby_list', { p_game: game })).filter(l => !sameVersion || l.version === version),
       host, join,
