@@ -50,7 +50,7 @@ export const report = async b => { if (!me) return signIn(); const f = await que
 function drawAccount() {
   const el = $('#account'); if (!el) return;
   const go = (href, i, t) => html`<a href="${href}">${icon(i)}${t}</a>`;
-  put(el, me ? html`<button type="button" class="me" aria-expanded="false" aria-controls="menu" aria-label="${me.name}, your menu">${face(me)}<span>${me.name}</span>${icon('more')}</button><div id="menu" hidden><div class="head">${face(me)}<div><b>${me.name}</b><small>${me.username}</small></div></div>${go('/u/?n=' + me.username, 'person', 'Your profile')}${go('/account/', 'gear', 'Account')}${go('/publish/', 'pad', 'Your games')}${me.admin ? go('/admin/', 'shield', 'Admin') : ''}${CONFIG.site.app && !desk ? go(CONFIG.site.app, 'windows', 'Windows app') : ''}<button type="button" data-out>${icon('door')}Sign out</button></div>` : html`<a class="button" href="/signin/?next=${encodeURIComponent(location.pathname + location.search)}">Sign in</a>`);
+  put(el, me ? html`<button type="button" class="me" aria-expanded="false" aria-controls="menu" aria-label="${me.name}, your menu">${face(me)}<span>${me.name}</span>${icon('more')}</button><div id="menu" hidden><div class="head">${face(me)}<div><b>${me.name}</b><small>${me.username}</small></div></div>${go('/u/?n=' + me.username, 'person', 'Your profile')}${go('/account/', 'gear', 'Account')}${go('/publish/', 'pad', 'Your games')}${me.admin ? go('/admin/', 'shield', 'Admin') : ''}<button type="button" data-out>${icon('door')}Sign out</button></div>` : html`<a class="button" href="/signin/?next=${encodeURIComponent(location.pathname + location.search)}">Sign in</a>`);
 }
 // the menu under the own name, and the bar that turns solid as soon as something lies under it
 function bar() {
