@@ -63,15 +63,16 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   };
 
   // ---------- open and closed
+  const under = () => $('#frame') || $('#main');   // the bar over a game stays in use
   const show = async () => {
     if (on) return; on = true; for (const k of Object.keys(last)) delete last[k]; if (document.fullscreenElement && !document.fullscreenElement.contains(el)) await document.exitFullscreen().catch(() => {});
     put(el, html`<header><h2>${g.title}</h2><span id="o-time" class="dim"></span><span class="gap"></span><span id="o-me"></span><button type="button" class="button go" data-do="close">Back to the game<kbd>Shift Tab</kbd></button></header>
       <div class="panes">${g.max_players > 1 ? html`<section><h3>Your lobby</h3><div id="o-room"></div><header><h3>Open lobbies</h3><button type="button" class="quiet" data-do="all">${all ? 'Only this game' : 'All games'}</button></header><div id="o-lobbies"><p class="wait">Looking for lobbies</p></div></section>` : ''}
       <section><h3>Friends</h3><div id="o-friends"></div></section>${g.achievements?.length ? html`<section><header><h3>Achievements</h3><span id="o-got" class="dim"></span></header><div id="o-medals"></div></section>` : ''}</div>
       <nav aria-label="More">${[['/', 'Store'], ['/lobbies/', 'Lobbies'], ['/library/', 'Library'], ['/friends/', 'Friends'], ['/game/' + g.slug + '/', 'Page of this game']].map(([h, t]) => html`<a href="${h}" target="_blank">${t}</a>`)}</nav>`);
-    el.hidden = false; $('#main').inert = true; tell({ games: 'overlay', on: true }); $('[data-do=close]', el).focus({ preventScroll: true }); timer = setInterval(refresh, 10000); await refresh(true);
+    el.hidden = false; under().inert = true; tell({ games: 'overlay', on: true }); $('[data-do=close]', el).focus({ preventScroll: true }); timer = setInterval(refresh, 10000); await refresh(true);
   };
-  const hide = () => { if (!on) return; on = false; el.hidden = true; $('#main').inert = false; clearInterval(timer); tell({ games: 'overlay', on: false }); frame?.focus(); size(); };
+  const hide = () => { if (!on) return; on = false; el.hidden = true; under().inert = false; clearInterval(timer); tell({ games: 'overlay', on: false }); frame?.focus(); size(); };
   const enter = c => { hide(); tell({ games: 'join', code: c }); };
   act(el, {
     close: hide, all: async b => { all = !all; b.textContent = all ? 'Only this game' : 'All games'; await drawLobbies(); }, join: b => enter(b.dataset.code),
@@ -98,7 +99,7 @@ export function serve({ g, win, origin, code = null, frame = null, inside = fals
   addEventListener('pagehide', () => { for (const t of open) lastWord('lobby_leave', { p_ticket: t }); });
   onJoin((slug, c) => { if (slug === g.slug) enter(c); else window.open(V.playLink(slug, c), '_blank'); });
   onMe(() => { tell({ games: 'player', player: player() }); if (me && live) playing(g.slug); if (on) void refresh(true); }); if (me && live) playing(g.slug);   // live = the game has answered. Somebody else's page around this one stays without an answer
-  return { show, greet, mute: on => tell({ games: 'mute', on }) };
+  return { show, flip: () => on ? hide() : show(), greet, mute: on => tell({ games: 'mute', on }) };
 }
 
 // the page /overlay/: it is empty until the game asks for it. Only the address the game is registered with gets an answer, the browser sees to that
