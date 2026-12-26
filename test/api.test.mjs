@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CODE, createBackend, github, pretend, PROJECT, TOKEN } from '../tools/local-backend.mjs';
+import { CODE, createBackend, github, pretend, PROJECT, TOKEN, website } from '../tools/local-backend.mjs';
 
 // Last Post as it stands on GitHub, with 12 achievements, the last one hidden
 const LP = 'abilalguvenc/LastPost', post = { owner: 'ann', title: 'Last Post', tagline: 'Hold the wall.', description: ['The town is lost. Post 7 is not. Hold it for ten nights.', '', '## By day', '- Build'], url: 'https://lastpost.example.com/', cover: 'docs/cover.jpg', screenshots: ['docs/day.jpg'], players: { min: 1, max: 4 }, microphone: true, achievements: [{ key: 'first-light', name: 'First light', about: 'Hold a night.' }, ...Array.from({ length: 10 }, (_, i) => ({ key: 'more-' + i, name: 'More ' + i })), { key: 'last-one', name: 'The last one', secret: true }] };
@@ -148,6 +148,16 @@ test('somebody else publishes a game from GitHub', async () => {
   await show(false); await push({ ...good, url: 'http://localhost:3000/' }); g = await again(); assert.deepEqual([g.status, g.url], ['draft', 'http://localhost:3000/']); await fails(show(true), 'PT400');
   await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'hidden', p_note: 'No.' }); await push(good); assert.equal((await again()).status, 'hidden'); await fails(show(true), 'PT403'); await fails(show(false), 'PT403'); await rpc(boss, 'admin_game', { p_slug: g.slug, p_status: 'published' });
   await fails(rpc(eve, 'review_save', { p_slug: g.slug, p_up: true }), 'PT403');
+});
+
+test('a game on any other address', async () => {
+  const at = 'https://ball.example.com/play/', good = { owner: 'eve', title: 'Ball', tagline: 'Roll', description: 'You roll a ball through forty small rooms.', cover: 'pics/cover.jpg', icon: 'pics/icon.png', players: { min: 1, max: 1 } }, up = (f, more = {}, o) => website(db, at, { 'games.json': f, 'pics/cover.jpg': true, 'pics/icon.png': 'page', ...more }, o), add = (id = eve, a = at) => rpc(id, 'game_add', { p_repo: a });
+  for (const a of ['http://ball.example.com/', 'https://ball/', 'https://127.0.0.1/', 'https://localhost/', 'https://[::1]/', 'https://me@ball.example.com/', 'https://games.bilalguvenc.com/x/', 'https://github.com/eve-dev', 'https://ball.example.com/../x', 'javascript:alert(1)']) await fails(add(eve, a), 'PT400'); await fails(add(), 'PT400');
+  await up({ ...good, owner: 'ann' }); await fails(add(), 'PT403'); await up(good, {}, { frame: 'DENY' }); let g = await add(eve, 'ball.example.com/play/index.html?x=1#y'); assert.deepEqual([g.slug, g.repo, g.url, g.cover, g.source_url, g.status], ['ball', at, at, at + 'pics/cover.jpg', '', 'draft']); assert.match(g.problems.join(), /^url: this page forbids/); assert.match(g.hints.join(), /^icon: There is no picture/, 'the start page instead of a picture');
+  await up(good, { 'pics/icon.png': true }); g = await add(eve, 'https://Ball.example.com/play'); assert.deepEqual([g.problems, g.hints, g.icon], [[], [], at + 'pics/icon.png']); assert.equal((await rpc(eve, 'game_show', { p_slug: 'ball', p_on: true })).status, 'pending'); await rpc(boss, 'admin_game', { p_slug: 'ball', p_status: 'published' });
+  const asked = async f => (await db.query('select asked from extensions.answers where uri = $1 order by asked desc', [at + f])).rows[0].asked, clock = async () => { await db.query('update app.games set checked_at = null'); await db.query('select app.repos_read()'); }, pics = await asked('pics/cover.jpg'); await clock(); assert.equal(await asked('pics/cover.jpg'), pics, 'nothing new costs one question');
+  await up({ ...good, tagline: 'Roll on' }, { 'pics/icon.png': true }); await clock(); assert.equal((await rpc(null, 'game_get', { p_slug: 'ball' })).tagline, 'Roll on');
+  await db.query("update extensions.answers set status = 0 where uri = $1", [at + 'games.json']); await clock(); assert.equal((await rpc(null, 'game_get', { p_slug: 'ball' })).status, 'published', 'no answer changes nothing'); await rpc(eve, 'game_delete', { p_slug: 'ball' });
 });
 
 test('an account is linked with EasyQA, and a game with its project', async () => {

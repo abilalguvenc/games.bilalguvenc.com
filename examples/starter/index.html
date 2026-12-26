@@ -21,7 +21,7 @@ const $ = id => document.getElementById(id), say = t => { $('say').textContent =
 
 // 2. Say which game this is.
 const hub = await GamesSDK.init({ game: 'starter', version: '1' });
-let room = null, me = 0, aim = { x: W / 2, y: H / 2 }, world = fresh();
+let room = null, me = 0, stopped = false, aim = { x: W / 2, y: H / 2 }, world = fresh();
 function fresh() { return { players: { 0: { x: W / 2, y: H / 2, n: hub.player.name, s: 0 } }, food: Array.from({ length: 24 }, () => ({ x: Math.random() * W, y: Math.random() * H })) }; }
 
 // 3. The host: opens a lobby and hears what the guests want.
@@ -38,6 +38,11 @@ async function join(code) {
   room.on('message', m => { me = m.you; world = m.world; }); room.on('closed', e => { room = null; me = 0; world = fresh(); say(e.message); buttons(); });
   say('You play with ' + room.host.name + '.'); buttons();
 }
+// While the overlay is open nothing moves. With others the game goes on, only our dot stays where it was sent.
+hub.on('overlay', open => { stopped = open; });
+// Somebody pressed Join in the overlay while playing.
+hub.on('join', async code => { room?.close(); room = null; me = 0; world = fresh(); await join(code); buttons(); });
+// This game has no sound. With sound: hub.on('mute', on => ...)
 $('invite').onclick = async () => { if (await room.invite() === 'copied') say('The link is copied.'); };
 $('leave').onclick = () => { room.close(); room = null; me = 0; world = fresh(); say('You play alone.'); buttons(); };
 function buttons() { $('host').hidden = !!room; $('invite').hidden = !room; $('leave').hidden = !room; $('list').replaceChildren(); void list(); }
@@ -49,10 +54,10 @@ setInterval(list, 5000);
 
 // the game itself
 const c = $('c'), g = c.getContext('2d'), scale = () => Math.min(c.width / W, c.height / H);
-addEventListener('pointermove', e => { const k = scale(), d = devicePixelRatio; aim = { x: (e.clientX * d - (c.width - W * k) / 2) / k, y: (e.clientY * d - (c.height - H * k) / 2) / k }; });
+addEventListener('pointermove', e => { if (stopped) return; const k = scale(), d = devicePixelRatio; aim = { x: (e.clientX * d - (c.width - W * k) / 2) / k, y: (e.clientY * d - (c.height - H * k) / 2) / k }; });
 let last = performance.now(), sent = 0;
 function step(now) {
-  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  const dt = stopped && !room ? 0 : Math.min(.1, (now - last) / 1000); last = now;
   if (!room || room.isHost) {
     for (const [id, p] of Object.entries(world.players)) { const a = id === '0' ? aim : p.aim || p, dx = a.x - p.x, dy = a.y - p.y, d = Math.hypot(dx, dy) || 1, v = Math.min(d, 420 * dt); p.x += dx / d * v; p.y += dy / d * v;
       for (const f of world.food) if (Math.hypot(f.x - p.x, f.y - p.y) < 26 + p.s) { f.x = Math.random() * W; f.y = Math.random() * H; p.s = Math.min(60, p.s + 1); if (id === '0') hub.unlock('first-dot'); } }   // 5. An achievement

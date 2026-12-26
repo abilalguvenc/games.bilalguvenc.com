@@ -43,7 +43,7 @@ export const home = games => { const top = games[0]; return html`
   ${top ? feature(top) : ''}
   <section class="board" id="lobbies"><header><h2>Open lobbies</h2><a href="/lobbies/">All lobbies</a></header><div id="lobby-list"><p class="wait">Looking for lobbies</p></div></section>
   <section id="all"><header><h2>All games</h2><div class="find" id="find" ${games.length < 5 ? raw('hidden') : ''}><input type="search" id="q" placeholder="Search" aria-label="Search games"><select id="sort" aria-label="Order"><option value="new">Newest</option><option value="score">Best rated</option><option value="live">Most played now</option><option value="name">Name</option></select></div></header><div id="game-list">${gameList(games)}</div></section>
-  <section class="two"><div><h2>Put your game here</h2><p>If it runs in a browser, it can be here. Paste its address on GitHub. Words and pictures come from your project, playtime works straight away. A few lines of code add lobbies, invites and achievements.</p><a class="button" href="/publish/">Publish a game</a></div>
+  <section class="two"><div><h2>Put your game here</h2><p>If it runs in a browser, it can be here. Give your AI one line and it does the rest, or add the game yourself. Words and pictures come from your project, playtime works straight away.</p><a class="button" href="/publish/">Publish a game</a></div>
   <div><h2>Free, all of it</h2><p>There is nothing to buy here, no ads and no paid extras. If you like what you play, you can support it with a donation.</p><a class="button" href="/support/">Support</a></div></section>`; };
 
 // ---------- one game

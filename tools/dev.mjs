@@ -1,11 +1,11 @@
 // The whole site on your own computer, with its own database. No Supabase needed.   npm run dev
-//   http://localhost:8420  the site. Sign up with any email address, it stays here in .local/
+//   http://localhost:8420  the site. Sign in with any email address: no mail is sent, the code stands here in the terminal
 //   http://localhost:8421  the starter game from examples/starter
 // The first account becomes the admin. Delete the folder .local to begin again.
 import { createServer } from 'node:http';
 import { createReadStream, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { FONTS, appJs, readConfig, root, sdkJs, styleCss } from './site.mjs';
+import { FONTS, aiFiles, appJs, readConfig, root, sdkJs, styleCss } from './site.mjs';
 import { createBackend, mirror } from './local-backend.mjs';
 import { catalog } from './setup-sql.mjs';
 import { makePages } from './pages.mjs';
@@ -23,8 +23,9 @@ const text = (res, type, body, status = 200) => { res.writeHead(status, { 'conte
 
 createServer(async (req, res) => {
   try {
-    if (await B.handle(req, res)) { if (req.url.startsWith('/auth/v1/signup')) await firstIsAdmin(); return; } const at = new URL(req.url, home).pathname;
+    if (await B.handle(req, res)) { if (/^\/auth\/v1\/(signup|verify)/.test(req.url)) await firstIsAdmin(); return; } const at = new URL(req.url, home).pathname;
     if (at === '/app.js') return text(res, TYPES['.js'], await appJs(config, false)); if (at === '/style.css') return text(res, TYPES['.css'], styleCss()); if (at === '/sdk/v1.js') return text(res, TYPES['.js'], sdkJs(config));
+    const ai = aiFiles(config)[at]; if (ai) return text(res, at.endsWith('.mjs') ? TYPES['.js'] : 'text/markdown; charset=utf-8', ai);
     if (FONTS[at]) { res.writeHead(200, { 'content-type': 'font/woff2' }); return createReadStream(FONTS[at]).pipe(res); }
     if (/\.\w+$/.test(at) && file(req, res, path.join(root, 'site'), at)) return;
     const games = await Promise.all((await B.rpc(null, 'games_list')).map(g => B.rpc(null, 'game_get', { p_slug: g.slug }))), pages = makePages({ config, games }), page = pages[at.endsWith('/') ? at : at + '/'];

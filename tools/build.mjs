@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { FONTS, appJs, readConfig, root, sdkJs, styleCss } from './site.mjs';
+import { FONTS, aiFiles, appJs, readConfig, root, sdkJs, styleCss } from './site.mjs';
 import { makePages } from './pages.mjs';
 
 const config = readConfig(), dist = path.join(root, 'dist'), put = (f, t) => { const p = path.join(dist, f); mkdirSync(path.dirname(p), { recursive: true }); writeFileSync(p, t); };
@@ -13,7 +13,7 @@ const games = []; if (config.supabase.url) { const list = await ask('games_list'
 rmSync(dist, { recursive: true, force: true }); mkdirSync(dist, { recursive: true });
 cpSync(path.join(root, 'site/img'), path.join(dist, 'img'), { recursive: true }); for (const f of ['icon.svg', 'favicon.ico', 'apple-touch-icon.png', 'sdk/v1.d.ts']) cpSync(path.join(root, 'site', f), path.join(dist, f)); for (const [to, f] of Object.entries(FONTS)) cpSync(f, path.join(dist, to));
 const js = await appJs(config), css = styleCss(), mark = createHash('sha1').update(js).update(css).digest('hex').slice(0, 8);
-put('app.js', js); put('style.css', css); put('sdk/v1.js', sdkJs(config)); put('catalog.json', JSON.stringify(games.map(g => ({ up: 0, down: 0, status: 'published', ...g, me: null }))));
+put('app.js', js); put('style.css', css); put('sdk/v1.js', sdkJs(config)); for (const [at, t] of Object.entries(aiFiles(config))) put(at, t); put('catalog.json', JSON.stringify(games.map(g => ({ up: 0, down: 0, status: 'published', ...g, me: null }))));
 const pages = makePages({ config, games, mark }); for (const [at, make] of Object.entries(pages)) put(at.endsWith('/') ? at + 'index.html' : at, make());
 const open = Object.keys(pages).filter(p => ['/', '/lobbies/', '/publish/', '/developers/', '/support/', '/privacy/'].includes(p) || p.startsWith('/game/'));
 put('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + open.map(p => '  <url><loc>' + config.site.url + p + '</loc></url>').join('\n') + '\n</urlset>\n');
