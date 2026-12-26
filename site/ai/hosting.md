@@ -30,3 +30,4 @@ After a change: commit and push. With `--folder` run the same command again.
 ## The Windows app
 
 The site has an app that downloads games and keeps them up to date. A game in one file needs nothing. If it has more files, `node games.mjs files dist` writes the list `files.json` beside its page: run it after every build. `github --folder` does it by itself.
+In the app the game has a window of its own, so its menu needs a Quit: `hub.quit()` closes the window, see sdk.md. On the web there is none.

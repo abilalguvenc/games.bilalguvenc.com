@@ -110,6 +110,7 @@ function look(me) {
   if (!has(/\/sdk\/v1\.js/) || !has(/GamesSDK/)) todo('SDK: is not in the game. See docs/games-site/sdk.md');
   else {
     if (!has(/\.on\(\s*['"]overlay['"]/)) todo("SDK: the game does not stop while the overlay is open: hub.on('overlay', ...)"); if (!has(/\.on\(\s*['"]mute['"]/)) todo("SDK: the site has no mute button for the game: hub.on('mute', ...). Leave it only if the game has no sound.");
+    if (!has(/\bcanQuit\b/)) tip('SDK: the Windows app of the site can close the game. Show Quit in the menu when hub.canQuit, never on the web. See docs/games-site/sdk.md');
     if (n.max > 1) { if (!has(/\.host\(/)) todo('SDK: the game is for ' + n.max + ' players, but opens no lobby. See docs/games-site/lobbies.md. If they play on one computer, say so in "needs".'); else if (!has(/joinCode/)) todo('SDK: invitations do nothing yet: hub.joinCode. See docs/games-site/lobbies.md'); else if (!has(/\.on\(\s*['"]join['"]/)) tip("SDK: with hub.on('join', ...) people join a lobby without a restart."); }
   }
   const list = Array.isArray(f.achievements) ? f.achievements : [], keys = list.map(a => a && a.key), tick = String.fromCharCode(96); if (f.achievements !== undefined && !Array.isArray(f.achievements)) fix('achievements: has to be a list.'); if (!list.length) todo('achievements: there are none. See docs/games-site/achievements.md'); if (list.length > 60) fix('achievements: a game can have 60.');

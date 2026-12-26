@@ -44,7 +44,7 @@
 
   async function init({ game, version = '', name = '', overlay = true } = {}) {
     if (!game) throw new GamesError('GamesSDK.init needs the short name of your game: { game: "my-game" }');
-    const own = events(), w = await knock(game, version), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { id: null, name: name || 'Guest', username: null, signedIn: false }, nr = 0; const asked = new Map(), won = new Set(); let here = null;
+    const own = events(), w = await knock(game, version), inPortal = !!w, open = new Set(), rooms = new Set(); let port = w ? window.parent : null, linked = !!w, frame = null, up = false, player = w ? w.player : { id: null, name: name || 'Guest', username: null, signedIn: false, owner: false }, nr = 0; const asked = new Map(), won = new Set(); let here = null;
     const post = m => port.postMessage(m, HOME), now = (ev, ...a) => { if (ev.has(a[0])) ev.say(...a); };   // now: only for somebody who listens already
     // the hidden frame: away, a corner with a short message in it, or the whole picture
     let corner = 0; const look = () => { if (frame) frame.style.cssText = 'all:initial;position:fixed;border:0;margin:0;padding:0;max-width:none;max-height:none;background:none;color-scheme:dark;z-index:2147483647;' + (up ? 'display:block;left:0;top:0;width:100%;height:100%' : corner ? 'display:block;right:0;top:0;width:min(400px,100%);height:' + corner + 'px' : 'display:none'); };
@@ -172,8 +172,17 @@
       addEventListener('pagehide', l.drop); return Object.assign(room, { host: l.p, send: (d, o) => l.p.send(d, o), close: l.drop });
     }
 
+    // EasyQA in your own game: its numbers, and a sign-in for your feedback. It is there only for the owner of the game, the site and EasyQA check that themselves
+    const canQuit = inPortal && !!w.quit, easyqa = {
+      numbers: () => call('easyqa_numbers', {}),
+      // code = what EasyQA gave your game to sign somebody in. Never throws and never takes long: whatever goes wrong, show the code, they can type it in at EasyQA
+      async allow(code) { try { return await within(call('easyqa_allow', { p_code: String(code) }), 10000, 'No answer came.'); } catch (e) { console.warn('EasyQA: ' + e.message); return { ok: false, why: 'silent' }; } },
+    };
     return {
       inPortal, online: inPortal ? w.online : !!CONFIG.url, get player() { return player; },
+      // In the Windows app a game has a window of its own, and quit() closes it like the X does. A browser does not let a game do that: canQuit is false there, and quit() does nothing
+      canQuit, quit() { if (canQuit) post({ games: 'quit' }); },
+      get easyqa() { return linked && player.owner ? easyqa : null; },
       // whoever listens to 'mute' gets a mute button in the bar over the game, and hears at once how it stands
       on(name, fn) { const off = own.on(name, fn); if (name === 'mute' && inPortal) post({ games: 'sound' }); return off; },
       joinCode: inPortal ? w.lobby : new URLSearchParams(location.search).get('lobby') || null,

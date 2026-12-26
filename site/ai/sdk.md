@@ -19,6 +19,7 @@ Put both lines after the scripts of the game, so that it starts without waiting:
 ```js
 hub?.on('overlay', open => open ? game.pause() : game.resume());   // Shift and Tab: friends, lobbies, achievements
 hub?.on('mute', muted => game.volume(muted ? 0 : 1));              // this line gives the site a mute button for the game
+if (hub?.canQuit) showQuit(() => { game.save(); hub.quit(); });     // Quit in the menu, only in the Windows app
 ```
 
 - Pause means: the clock stands still, no input, no sound. In a match with others the game goes on, only the input stops.
@@ -27,6 +28,8 @@ hub?.on('mute', muted => game.volume(muted ? 0 : 1));              // this line 
 - Mute the whole sound (the master gain, `Howler.mute`, `game.sound.mute`), and keep the volume the player chose.
 - A mute switch in the game tells the site: `hub.mute(true)`.
 - A game without sound leaves out the second line.
+- Quit: in the Windows app the game has a window of its own, and `hub.quit()` closes it. Put it last in the main menu and in the pause menu. On the web `canQuit` is false: never show it there.
+- The window closes at once, so save first, and take off a `beforeunload` question. An open lobby closes with it.
 
 ## The player
 
@@ -34,10 +37,12 @@ hub?.on('mute', muted => game.volume(muted ? 0 : 1));              // this line 
 hub.player.name        // 'Guest' without an account
 hub.player.id          // stays the same for ever, null for a guest
 hub.player.signedIn
+hub.player.owner       // they put this game on the site
 hub.on('player', p => showName(p.name));   // they signed in, or the name came a moment later
 ```
 
 Use the name if the game shows one, on a score list or over a figure. Otherwise leave it out. Never ask for a password or an email address in the game.
+Show things for the owner only when `hub.player.owner` is true. It is a hint, no lock: players can change it in their browser, so keep no secret behind it. `hub.easyqa` (numbers and sign-in of EasyQA, see the types) is null for everybody but the owner.
 
 ## Full screen, friends, reviews, playtime
 

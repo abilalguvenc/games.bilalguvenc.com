@@ -73,9 +73,9 @@ async function chooseName() {
   onForm(f, async v => { me = await api('me_update', { p_name: v.name, p_username: v.user }); d.close(); d.remove(); drawAccount(); for (const g of ears) g(me); });
 }
 export async function loadMe() {
-  const s = auth && (await auth.getSession()).data.session, was = me; me = null; myId = s ? s.user.id : null;
+  const s = auth && (await auth.getSession()).data.session, was = me && myId; me = null; myId = s ? s.user.id : null;
   if (s) try { me = await api('me'); news(me.inbox); } catch (e) { if (e.status === 403) { oops(e); await auth.signOut({ scope: 'local' }); } else oops(e); }
-  drawAccount(); if (me && !me.named && !$('dialog') && !document.body.classList.contains('inside')) void chooseName(); if (!!was !== !!me) for (const f of ears) f(me); return me;
+  drawAccount(); if (me && !me.named && !$('dialog') && !document.body.classList.contains('inside')) void chooseName(); if (was !== (me && myId)) for (const f of ears) f(me); return me;   /* also when one account takes the place of another */
 }
 export const setMe = m => { me = m; drawAccount(); };
 export async function start() {

@@ -24,8 +24,21 @@ export interface HostRoom extends Room {
 }
 export interface GuestRoom extends Room { host: Player; send(data: Data, o?: SendOptions): boolean; on(name: 'message', fn: (data: any, from: Player) => void): () => void; on(name: 'closed', fn: (why: Error) => void): () => void }
 export interface SignalRoom extends Room { line: Line; on(name: 'closed', fn: (why: Error) => void): () => void }
+// EasyQA (easyqa.io) in your own game, if you linked it on the page of the game
+export interface EasyQANumbers {
+  linked: true; project: string; name: string;                          // its page: https://app.easyqa.io/projects/ and the project
+  state: 'ok' | 'refused' | 'closed' | 'silent';                        // not ok: the link has ended, the project is closed for you, no answer. The numbers are the last ones then
+  stats: { reports: number | null; crashes: number | null; sessions: number | null; players: number | null; minutes: number | null; crash_free: number | null } | null;   // new feedback, open crashes, and the last 7 days
+  stats_at: string | null;
+}
+export interface EasyQA {
+  numbers(): Promise<EasyQANumbers | { linked: false }>;                // new every five minutes
+  allow(code: string): Promise<{ ok: true } | { ok: false; why: 'unlinked' | 'old' | 'refused' | 'silent' }>;   // your game asks EasyQA for a sign-in and gives the code here instead of showing it. Not ok: show the code. old = they link it once more on the page of the game
+}
 export interface Hub {
-  readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean; id: string | null };   // id: of the account, stays when they change their name. null = a guest
+  readonly inPortal: boolean; readonly online: boolean; readonly player: Who & { signedIn: boolean; id: string | null; owner?: boolean };   // id: of the account, stays when they change their name. null = a guest. owner: they put this game on the site. Only a hint for your menus, never a lock
+  readonly canQuit: boolean; quit(): void;                              // only in the Windows app: closes the window of the game. On the web there is no quit, so show the button only when canQuit is true. Save first
+  readonly easyqa: EasyQA | null;                                       // only for the owner of the game, null for everybody else. It can come a moment later, with 'player'
   readonly joinCode: string | null;
   on(name: 'player', fn: (p: Hub['player']) => void): () => void;       // somebody signed in or out. On your own page the account arrives a moment after init
   on(name: 'overlay', fn: (open: boolean) => void): () => void;         // stop the game while it is open

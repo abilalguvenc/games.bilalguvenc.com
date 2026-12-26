@@ -1,7 +1,7 @@
 // The page around a running game. The game sits in its own frame, on its own address, and cannot reach this page or the account.
 import { html, icon } from './html.js';
 import * as V from './views.js';
-import { $, act, api, connected, CONFIG, me, onMe, oops, params, put } from './core.js';
+import { $, act, api, connected, CONFIG, desk, me, onMe, oops, params, put } from './core.js';
 import { serve } from './overlay.js';
 import { gone } from './pages.js';
 
@@ -19,7 +19,7 @@ export async function play() {
   // A page cannot silence a frame from another address, so the game does it. The button is there as soon as the game says that it can. This browser keeps the choice for all games
   let muted = false; try { muted = localStorage.getItem('muted') === '1'; } catch { /* then it starts with sound */ }
   const keepMute = on => { muted = on; try { localStorage.setItem('muted', on ? '1' : '0'); } catch { /* only until the page closes */ } }, mute = $('[data-do=mute]'), sound = (own = null) => { if (own !== null) keepMute(own); mute.hidden = false; mute.title = muted ? 'The game is silent, friends too' : ''; put(mute, html`${icon(muted ? 'silent' : 'sound')}<span>${muted ? 'Unmute' : 'Mute'}</span>`); mute.setAttribute('aria-label', muted ? 'Unmute' : 'Mute'); if (own === null) overlay.mute(muted); };
-  const overlay = serve({ g, sound, named: v => put($('#version'), v), win: () => f.contentWindow, origin, code: params.get('lobby'), frame: f, changed: (r, mine) => put($('#room'), r ? html`<span class="by">Lobby</span><b>${r.code}</b>${mine ? '' : html`<span class="by">hosted by ${r.host.name}</span>`}${V.seats(r.players, r.max_players)}` : '') });
+  const overlay = serve({ g, sound, quit: desk ? () => window.close() : null /* a browser does not let a page close its tab, and a game there needs no way out */, named: v => put($('#version'), v), win: () => f.contentWindow, origin, code: params.get('lobby'), frame: f, changed: (r, mine) => put($('#room'), r ? html`<span class="by">Lobby</span><b>${r.code}</b>${mine ? '' : html`<span class="by">hosted by ${r.host.name}</span>`}${V.seats(r.players, r.max_players)}` : '') });
   act($('main'), { overlay: () => overlay.flip(), mute: () => { keepMute(!muted); sound(); f.focus(); }, full: async () => { const d = document.documentElement; if (document.fullscreenElement) { await document.exitFullscreen(); return; } await (d.requestFullscreen ? d.requestFullscreen({ navigationUI: 'hide' }) : d.webkitRequestFullscreen()); f.focus(); } });
   document.addEventListener('fullscreenchange', () => put($('[data-do=full] span'), document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
   if (!document.fullscreenEnabled && !document.webkitFullscreenEnabled) $('[data-do=full]').hidden = true;   // an iPhone has no full screen for pages. Held sideways, a phone hides the bar anyway, see style.css

@@ -41,7 +41,7 @@ The last line only if the account is new: **ask** for the username. They can als
 
 ## 5. Connect the game
 
-- `docs/games-site/sdk.md`: always. Pause with the overlay, mute if there is sound, the name of the player if the game shows one.
+- `docs/games-site/sdk.md`: always. Pause with the overlay, mute if there is sound, Quit in the menu when `hub.canQuit`, the name of the player if the game shows one.
 - `docs/games-site/achievements.md`: always. Five to fifteen that fit the game.
 - `docs/games-site/lobbies.md`: only if people can play it together over the internet, or the person wants that. Do not turn a game for one into a multiplayer game without being asked.
 

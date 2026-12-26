@@ -189,6 +189,25 @@ test('an account is linked with EasyQA, and a game with its project', async () =
   for (const role of ['anon', 'authenticated']) for (const t of ['easyqa', 'easyqa_accounts', 'easyqa_visits']) await assert.rejects(db.transaction(async tx => { await tx.exec('set local role ' + role); await tx.query('select * from app.' + t); }), /permission denied/);
 });
 
+test('the owner signs in to EasyQA inside the game, and nobody else', async () => {
+  const mine = { p_slug: 'last-post' }, code = 'WDJB-MJHT', was = (await db.query("select owner from app.games where slug = 'last-post'")).rows[0].owner, own = id => db.query("update app.games set owner = $1 where slug = 'last-post'", [id]), go = (id, p_code = code, p_slug = 'last-post') => rpc(id, 'easyqa_device', { p_slug, p_code });
+  const link = async (o, id = ann) => { await pretend(db, o); const s = new URL((await rpc(id, 'easyqa_start')).url).searchParams.get('state'); await rpc(id, 'easyqa_finish', { p_code: o.code, p_state: s }); }, at = p => '%/projects/' + p + '/device-sessions', sent = async (p, t) => (await db.query('select asked, sent from extensions.answers where uri like $1 and token = $2', [at(p), t])).rows[0];
+  const says = (status, code, t) => db.query("update extensions.answers set status = $1, body = $2 where uri like '%/device-sessions' and token = $3", [status, code?.startsWith('<') ? code : JSON.stringify({ type: 'about:blank', status, code, title: 'No' }), t]), old = async () => (await rpc(ann, 'easyqa_get', mine)).old, again = () => db.query("delete from app.hits where key like 'easyqa%'");
+  await own(ann); await again(); await fails(go(null), '42501'); for (const id of [bob, boss]) await fails(go(id), 'PT404'); await fails(go(ann, code, 'cicek-co'), 'PT404'); await fails(go(ann, code, 'nothing'), 'PT404'); assert.deepEqual(await go(ann), { ok: false, why: 'unlinked' });
+
+  // the code goes to the project of this game, with the link of its owner, and to nothing else
+  const t1 = 'eqa_pat_' + 'd'.repeat(36); await link({ token: t1, code: 'four', email: 'ann@studio.example', name: 'Last Post' }); assert.deepEqual(await go(ann, ' wdjb mjht'), { ok: true }); assert.deepEqual(await sent(PROJECT, t1), { asked: 1, sent: '{"userCode": "WDJBMJHT"}' });
+  for (const c of [null, '', 'WDJB-MJH', 'WDJB-MJHTT', 'AEIO-UUUU', '1234-5678', 'WDJB_MJHT', code + '/../x', 'x'.repeat(9999)]) await fails(go(ann, c), 'PT400'); assert.equal((await sent(PROJECT, t1)).asked, 1, 'what is no code is never sent');
+  for (const id of [bob, boss, eve]) await fails(go(id), 'PT404'); await own(bob); assert.deepEqual(await go(bob), { ok: false, why: 'unlinked' }, 'a new owner does not sign in with the link of the old one'); await fails(go(ann), 'PT404'); await own(ann); assert.equal((await sent(PROJECT, t1)).asked, 1);
+
+  // EasyQA says no. Only a link that may not do this is an old one
+  for (const [s, c, why] of [[400, 'invalid_code', 'refused'], [403, 'device_login_disabled', 'refused'], [403, '<html>403</html>', 'refused'], [404, 'not_found', 'refused'], [410, 'device_code_expired', 'refused'], [500, 'internal_error', 'silent'], [0, null, 'silent']]) { await says(s, c, t1); const r = await go(ann); assert.deepEqual(r, { ok: false, why }, s + ' ' + c); } assert.equal(await old(), false); await again();
+  await says(403, 'missing_scope', t1); const no = await go(ann); assert.deepEqual(no, { ok: false, why: 'old' }); assert.equal(await old(), true); assert.equal((await rpc(ann, 'easyqa_get', mine)).state, 'ok', 'the numbers go on');
+  const t2 = 'eqa_pat_' + 'e'.repeat(36); await link({ token: t2, code: 'five', email: 'ann@studio.example', name: 'Last Post' }); assert.equal(await old(), false, 'linked again'); assert.deepEqual(await go(ann), { ok: true }); await says(401, 'credential_invalid', t2); assert.deepEqual(await go(ann), { ok: false, why: 'old' }, 'the link was ended there');
+
+  await again(); await says(200, 'fine', t2); for (let i = 0; i < 10; i++) assert.equal((await go(ann)).ok, true); await fails(go(ann), 'PT429'); assert.ok(!JSON.stringify([no, await rpc(ann, 'easyqa_get', mine)]).includes('eqa_pat_')); for (const a of await rpc(ann, 'easyqa_accounts')) await rpc(ann, 'easyqa_leave', { p_account: a.id }); await own(was);
+});
+
 test('an account can be deleted with everything in it', async () => {
   await rpc(eve, 'account_delete'); assert.equal((await db.query('select count(*)::int as n from app.profiles where id = $1', [eve])).rows[0].n, 0); assert.equal((await rpc(null, 'games_list')).length, 1); await fails(rpc(null, 'profile_get', { p_username: 'eve' }), 'PT404');
 });

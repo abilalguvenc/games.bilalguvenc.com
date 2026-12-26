@@ -11,7 +11,7 @@
     "dev": "node tools/dev.mjs",
     "build": "node tools/build.mjs",
     "setup": "node tools/setup-sql.mjs",
-    "test": "node --test test/api.test.mjs test/cli.test.mjs"
+    "test": "node --test test/api.test.mjs test/sdk.test.mjs test/cli.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",

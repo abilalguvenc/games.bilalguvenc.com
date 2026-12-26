@@ -13,7 +13,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="menu"><p id="say">Connecting</p><p><button id="host" disabled>Open a lobby</button><button id="invite" hidden>Invite</button><button id="leave" hidden>Leave</button></p><ul id="list"></ul></div>
+<div id="menu"><p id="say">Connecting</p><p><button id="host" disabled>Open a lobby</button><button id="invite" hidden>Invite</button><button id="leave" hidden>Leave</button><button id="quit" hidden>Quit</button></p><ul id="list"></ul></div>
 <script type="module">
 // A complete little co-op game: everybody is a dot and eats smaller dots. The host decides, the guests send where they point.
 // Copy this file, change 'starter' to the name of your game and begin.
@@ -43,6 +43,8 @@ hub.on('overlay', open => { stopped = open; });
 // Somebody pressed Join in the overlay while playing.
 hub.on('join', async code => { room?.close(); room = null; me = 0; world = fresh(); await join(code); buttons(); });
 // This game has no sound. With sound: hub.on('mute', on => ...)
+// Quit is only for the Windows app, where the game has a window of its own. In a browser canQuit is false. A game that saves does it here, before quit().
+$('quit').hidden = !hub.canQuit; $('quit').onclick = () => hub.quit();
 $('invite').onclick = async () => { if (await room.invite() === 'copied') say('The link is copied.'); };
 $('leave').onclick = () => { room.close(); room = null; me = 0; world = fresh(); say('You play alone.'); buttons(); };
 function buttons() { $('host').hidden = !!room; $('invite').hidden = !room; $('leave').hidden = !room; $('list').replaceChildren(); void list(); }
