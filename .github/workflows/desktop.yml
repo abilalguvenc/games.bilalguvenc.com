@@ -28,7 +28,8 @@ jobs:
       - id: version
         run: |
           v=v$(node -p "require('./package.json').version")
-          if gh release view "$v" > /dev/null 2>&1; then echo "$v is out already"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+          if [ "$(gh release view "$v" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then echo "$v is out already"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-node@v7
         if: steps.version.outputs.new
         with:
@@ -37,5 +38,13 @@ jobs:
         if: steps.version.outputs.new
       - run: npm test
         if: steps.version.outputs.new
-      - run: npm run release
+      - run: npm run build
         if: steps.version.outputs.new
+      # A draft first, seen by nobody. It goes online when all three files are there: the installed apps read latest.yml
+      - if: steps.version.outputs.new
+        env:
+          V: ${{ steps.version.outputs.name }}
+        run: |
+          gh release view "$V" > /dev/null 2>&1 || gh release create "$V" --draft --target "$GITHUB_SHA" --title "$V" --notes "The Windows app. Download Games-Setup.exe and open it. An installed app updates itself."
+          gh release upload "$V" dist/Games-Setup.exe dist/Games-Setup.exe.blockmap dist/latest.yml --clobber
+          gh release edit "$V" --draft=false --latest

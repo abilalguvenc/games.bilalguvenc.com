@@ -1,7 +1,7 @@
 {
   "name": "bilalguvenc-games",
   "productName": "bilalguvenc Games",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "main": "main.js",
@@ -13,9 +13,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/store.test.mjs",
-    "build": "electron-builder --win --publish never",
-    "release": "electron-builder --win --publish always"
-  },
+    "build": "electron-builder --win --publish never"  },
   "dependencies": {
     "electron-updater": "6.8.11"
   },
