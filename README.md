@@ -40,12 +40,13 @@ The site shows no games before steps 1 and 2 are done: the database reads them f
 
 ## The Windows app
 
-The folder `desktop/` is a small window for Windows, made with Electron. It shows the live site, so a change of the site is in the app at once and needs no new version of the app. Only the strip at the top, the downloads and the windows belong to the app itself.
+The folder `desktop/` is a small window for Windows, made with Electron. It shows the live site, so a change of the site is in the app at once and needs no new version of the app. Only the downloads and the windows belong to the app itself.
 
 - **Play** brings the game up to date, then opens it in a window of its own, with its own picture in the taskbar. Its files lie on the computer, but it keeps its real address, so lobbies, achievements and saves work as in a browser.
 - Downloaded games are checked at the start, before every game, and every half hour. A running game keeps its version until it is closed.
 - Without internet, a downloaded game starts from the disk.
-- `site/desk.js` is the part of the site that only shows in the app: Install, Remove, Desktop shortcut.
+- The bar of the site is the title bar of the window: back, forward, the pages, downloads, the account. The app sets the class `topbar` for it (`desktop/preload.cjs`), the rest is in `site/style.css` and `deskBar` in `site/desk.js`. Its height stands in two places, `--bar` there and `BAR` in `desktop/main.js`.
+- `site/desk.js` is the part of the site that only shows in the app: the title bar, Install, Remove, Desktop shortcut.
 - A game closes its own window with `hub.quit()`, for a Quit in its menu. The overlay has one too, for games that know nothing of it. In a browser there is no quit: `site/play.js` gives it to the overlay only when the page runs in the app.
 - Google and the others sign nobody in inside an app. That happens in the browser, and `/desktop/` sends the answer back.
 

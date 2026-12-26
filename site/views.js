@@ -14,22 +14,21 @@ export const nothing = (title, text, more = '') => html`<div class="nothing"><h3
 export const playLink = (slug, code) => '/play/?g=' + slug + (code ? '&lobby=' + code : '');
 
 // ---------- the store
-// The picture over the whole width: a scene out of the game, or the cover, out of focus, if there is none
-const scene = g => html`<div class="stage"><img class="${g.shots?.length ? '' : 'soft'}" src="${pic(g.shots?.[0] || g.cover)}" alt="" width="1280" height="720" fetchpriority="high"></div>`;
-export const feature = g => html`<section class="hero feature" aria-label="Featured game">${scene(g)}
-  <div class="inner"><div class="side">
-    <h1><a href="/game/${g.slug}/">${g.title}</a></h1>
-    <p class="lead">${g.tagline}</p>
-    <p class="facts"><span>${seatsText(g)}</span>${score(g)}${live(g)}</p>
-    <div class="row"><a class="button go big" href="${playLink(g.slug)}">${icon('play')}Play free</a><a class="button big" href="/game/${g.slug}/">About the game</a></div>
-  </div>
-  <div class="peek">${(g.shots || []).slice(0, 4).map(s => html`<button type="button" data-peek="${pic(s)}" aria-label="Show this picture"><img src="${pic(s)}" alt="" width="320" height="180" loading="lazy"></button>`)}</div></div>
-</section>`;
+// What lies behind the games: a scene of the one that is shown, dark and out of focus
+export const scene = g => pic(g.shots?.[0] || g.cover);
+const drop = g => html`<div class="drop" aria-hidden="true"><img src="${scene(g)}" alt="" width="1280" height="720"></div>`;
+// The big one. The small pictures beside it change its picture, the games below it change all of it, see home() in pages.js
+export const show = g => html`${drop(g)}<div class="show" data-slug="${g.slug}">
+  <a class="large" href="/game/${g.slug}/" tabindex="-1" aria-hidden="true"><img src="${pic(g.cover)}" alt="" width="1280" height="720" fetchpriority="high"></a>
+  <div class="info"><h1><a href="/game/${g.slug}/">${g.title}</a></h1><p class="lead">${g.tagline}</p><p class="facts"><span>${seatsText(g)}</span>${score(g)}${live(g)}</p>
+    <div class="peek">${(g.shots || []).slice(0, 4).map(s => html`<button type="button" data-peek="${pic(s)}" aria-label="Show this picture"><img src="${pic(s)}" alt="" width="320" height="180"></button>`)}</div>
+    <div class="row"><a class="button go" href="${playLink(g.slug)}">${icon('play')}Play free</a><a class="button" href="/game/${g.slug}/">About the game</a></div></div>
+</div>`;
 const live = g => html`${g.playing ? html`<span class="live">${g.playing.toLocaleString('en')} playing now</span>` : ''}${g.lobbies ? html`<span class="live">${count(g.lobbies, 'open lobby', 'open lobbies')}</span>` : ''}`;
 const card = (g, words, foot) => html`<li class="card"><div class="thumb"><img src="${pic(g.cover)}" alt="" width="640" height="360" loading="lazy"></div><div class="what"><h3><a href="/game/${g.slug}/">${g.title}</a></h3>${words}</div><div class="foot">${foot}<a class="button" href="${playLink(g.slug)}" aria-label="Play ${g.title}">${icon('play')}Play</a></div></li>`;
-export const gameRow = g => card(g, html`<p>${g.tagline}</p>`, html`<div class="facts"><span>${seatsText(g)}</span>${g.up + g.down ? score(g) : ''}${live(g)}</div>`);
+const tile = g => html`<li class="tile" data-game="${g.slug}"><img src="${pic(g.cover)}" alt="" width="640" height="360" loading="lazy"><b><a href="/game/${g.slug}/">${g.title}</a></b><small>${g.playing || g.lobbies ? live(g) : seatsText(g)}</small></li>`;
 // the last seat in the store is free
-export const gameList = (l, seat = false) => html`<ul class="cards">${l.map(gameRow)}${seat ? html`<li class="card free"><h3><a href="/publish/">This seat is free</a></h3><p>If your game runs in a browser, it can be here. Give your AI one line and it does the rest, or add the game yourself.</p><span class="more">Publish a game</span></li>` : ''}</ul>`;
+export const gameList = (l, seat = false) => html`<ul class="tiles">${l.map(tile)}${seat ? html`<li class="tile free"><b><a href="/publish/">This seat is free</a></b><small>If your game runs in a browser, it can be here.</small><span class="more">Publish a game</span></li>` : ''}</ul>`;
 
 export const lobbyRow = (l, inGame = false) => { const full = l.players >= l.max_players; return html`<li class="lobby ${l.friend ? 'friend' : ''}">
   ${inGame ? face(l.host) : html`<a class="thumb" href="/game/${l.game.slug}/" tabindex="-1" aria-hidden="true"><img src="${pic(l.game.cover)}" alt="" width="320" height="180" loading="lazy"></a>`}
@@ -39,16 +38,15 @@ export const lobbyRow = (l, inGame = false) => { const full = l.players >= l.max
 export const lobbyList = (l, inGame) => html`<ul class="lobbies">${l.map(x => lobbyRow(x, inGame))}</ul>`;
 
 export const home = (games, app = '') => { const top = games[0]; return html`
-  ${top ? feature(top) : ''}
+  <section class="front" id="all" aria-label="Games">${top ? show(top) : ''}<header><h2>All games</h2><div class="find" id="find" ${games.length < 5 ? raw('hidden') : ''}><input type="search" id="q" placeholder="Search" aria-label="Search games"><select id="sort" aria-label="Order"><option value="new">Newest</option><option value="score">Best rated</option><option value="live">Most played now</option><option value="name">Name</option></select></div></header><div id="game-list">${gameList(games, true)}</div></section>
   <section id="lobbies"><header><h2>Open lobbies</h2><a class="more" href="/lobbies/">All lobbies</a></header><div id="lobby-list"><p class="wait">Looking for lobbies</p></div></section>
-  <section id="all"><header><h2>All games</h2><div class="find" id="find" ${games.length < 5 ? raw('hidden') : ''}><input type="search" id="q" placeholder="Search" aria-label="Search games"><select id="sort" aria-label="Order"><option value="new">Newest</option><option value="score">Best rated</option><option value="live">Most played now</option><option value="name">Name</option></select></div></header><div id="game-list">${gameList(games, true)}</div></section>
   <section class="two"><div><h2>Free, all of it</h2><p>There is nothing to buy here, no ads and no paid extras. If you like what you play, you can support it with a donation.</p><a class="more" href="/support/">Support</a></div>
   ${app ? html`<div class="getapp"><h2>Also as a Windows app</h2><p>A small window with everything on this site. It downloads your games, keeps them up to date, and starts each one in a window of its own. You do not need an account.</p><a class="more" href="${app}">Download for Windows</a></div>` : ''}</section>`; };
 
 // ---------- one game
 export const about = text => { const out = []; let list = null, p = []; const flush = () => { if (p.length) out.push(html`<p>${p.join(' ')}</p>`); p = []; if (list) out.push(html`<ul>${list.map(x => html`<li>${x}</li>`)}</ul>`); list = null; };
   for (const l of text.split(/\r?\n/)) { const t = l.trim(); if (!t) flush(); else if (t.startsWith('## ')) { flush(); out.push(html`<h3>${t.slice(3)}</h3>`); } else if (t.startsWith('- ')) { if (p.length) flush(); (list ||= []).push(t.slice(2)); } else { if (list) flush(); p.push(t); } } flush(); return out; };
-const stage = (g, i) => { const m = media(g)[i]; return m.video ? html`<button type="button" class="film" data-do="film" aria-label="Play the trailer. It comes from YouTube"><img src="${pic(g.cover)}" alt="" width="1280" height="720">${icon('play')}</button>` : html`<img src="${pic(m.pic)}" alt="Picture ${i + 1} of ${g.title}" width="1280" height="720">`; };
+export const stage = (g, i) => { const m = media(g)[i]; return m.video ? html`<button type="button" class="film" data-do="film" aria-label="Play the trailer. It comes from YouTube"><img src="${pic(g.cover)}" alt="" width="1280" height="720">${icon('play')}</button>` : html`<img src="${pic(m.pic)}" alt="Picture ${i + 1} of ${g.title}" width="1280" height="720" decoding="sync">`; };
 export const media = g => [...(g.video ? [{ video: g.video }] : []), ...g.shots.map(s => ({ pic: s }))].concat(g.video || g.shots.length ? [] : [{ pic: g.cover }]);
 export const gallery = (g, at = 0) => { const l = media(g); return html`<div class="stage">${stage(g, at)}</div>${l.length > 1 ? html`<div class="strip">${l.map((m, i) => html`<button type="button" data-shot="${i}" aria-label="${m.video ? 'Trailer' : 'Picture ' + (i + 1)}" ${i === at ? raw('aria-current="true"') : ''}><img src="${pic(m.pic || g.cover)}" alt="" width="160" height="90" loading="lazy">${m.video ? icon('play') : ''}</button>`)}</div>` : ''}`; };
 export const achievement = a => html`<li class="${a.at ? 'got' : ''}">${icon(a.secret && !a.at ? 'lock' : 'medal')}<div><b>${a.name}</b><p>${a.about}</p></div><small>${a.at ? 'You, ' + ago(a.at) : a.share ? a.share + '% of players' : ''}</small></li>`;
@@ -58,15 +56,14 @@ export const review = r => html`<li class="review" data-id="${r.id}"><div class=
 const medals = l => html`<ul class="medals">${l.slice(0, 5).map(achievement)}</ul>${l.length > 5 ? html`<details><summary>${count(l.length - 5, 'more achievement')}</summary><ul class="medals">${l.slice(5).map(achievement)}</ul></details>` : ''}`;
 const bar = (n, all) => html`<div class="bar" role="img" aria-label="${n} of ${all} achievements"><i style="width:${100 * n / all}%"></i></div>`;
 export const game = g => { const got = g.achievements.filter(a => a.at).length; return html`<article class="page-game" data-slug="${g.slug}">
-  <header class="hero">${scene(g)}<div class="inner"><div class="side">
-    ${g.icon ? html`<img class="mark" src="${pic(g.icon)}" alt="" width="72" height="72">` : ''}<h1>${g.title}</h1><p class="lead">${g.tagline}</p>
+  <header class="front">${drop(g)}<div class="show"><div class="gallery" id="gallery">${gallery(g)}</div><div class="info">
+    <div class="name">${g.icon ? html`<img class="mark" src="${pic(g.icon)}" alt="" width="72" height="72">` : ''}<h1>${g.title}</h1></div><p class="lead">${g.tagline}</p>
     <p class="facts"><span>${seatsText(g)}</span><a href="#reviews">${score(g)}</a>${live(g)}</p>
     <div class="playbar"><div class="row"><a class="button go big" href="${playLink(g.slug)}">${icon('play')}Play</a><button type="button" class="button big heart" data-do="favourite" aria-pressed="${g.me && g.me.favourite ? 'true' : 'false'}">${icon('heart')}<span>Favourite</span></button></div><p>Free, in your browser. Nothing to install.${g.mic ? ' Your browser asks before the game may use your microphone.' : ''}</p></div>
   </div></div></header>
   ${g.status !== 'published' && g.status ? html`<p class="note">Only you see this page. ${g.status === 'pending' ? 'The game waits for its review.' : g.status === 'hidden' ? 'The game was taken down.' : 'It is hidden.'} <a href="/publish/">Your games</a></p>` : ''}
   <div id="easyqa"></div>
   <div class="cols"><div>
-    <div class="gallery" id="gallery">${gallery(g)}</div>
     <section class="about"><h2>About the game</h2>${about(g.about)}</section>
     <section id="reviews"><header><h2>Reviews</h2><select id="review-sort" aria-label="Order"><option value="helpful">Most helpful</option><option value="new">Newest</option></select></header><div id="my-review"></div><div id="review-list"><p class="wait">Loading reviews</p></div></section></div>
     <aside>${g.max_players > 1 ? html`<section class="panel joins"><h2>Open lobbies</h2><div id="lobby-list"><p class="wait">Looking for lobbies</p></div></section>` : ''}

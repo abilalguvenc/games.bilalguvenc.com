@@ -1,13 +1,13 @@
 // The Windows app: a small window with the live site in it, and one window of its own for every game.
-// Whatever changes on the site is in the app at once, because the app has no pages of its own, only the strip at the top.
-import { BrowserWindow, Menu, WebContentsView, app, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } from 'electron';
+// Whatever changes on the site is in the app at once, because the app has no pages of its own. Even the title bar is the bar of the site.
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } from 'electron';
 import updater from 'electron-updater';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Store } from './store.js';
 
-const here = import.meta.dirname, LINK = 'bilalguvenc-games', ID = 'com.bilalguvenc.games', BAR = 40, DARK = '#100c15';
+const here = import.meta.dirname, LINK = 'bilalguvenc-games', ID = 'com.bilalguvenc.games', BAR = 44 /* --bar in site/style.css */, DARK = '#100c15';
 // Only while developing: another site and another folder
 const HOME = (!app.isPackaged && process.env.GAMES_SITE || 'https://games.bilalguvenc.com').replace(/\/+$/, '');
 if (!app.isPackaged && process.env.GAMES_DATA) app.setPath('userData', path.resolve(process.env.GAMES_DATA));
@@ -15,7 +15,7 @@ app.setAppUserModelId(ID); nativeTheme.themeSource = 'dark'; Menu.setApplication
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const dir = app.getPath('userData'), file = f => path.join(dir, f), json = (f, or) => { try { return JSON.parse(readFileSync(file(f), 'utf8')); } catch { return or; } }, mine = url => { try { return new URL(url).origin === HOME; } catch { return false; } };
-const windows = new Map(), starting = new Set(); let win = null, site = null, store = null, ses = null, ready = null;   // windows = the running games, ready = the version of the app that waits for a restart
+const windows = new Map(), starting = new Set(); let win = null, store = null, ses = null, ready = null;   // windows = the running games, ready = the version of the app that waits for a restart
 const net = (url, o = {}) => ses.fetch(url, { ...o, bypassCustomProtocolHandlers: true });
 
 // ---------- the internet, with the disk behind it
@@ -47,8 +47,8 @@ async function info(slug) {
 }
 
 // ---------- the small window
-const strip = () => { if (win && !win.isDestroyed()) win.webContents.send('strip', { back: site.webContents.navigationHistory.canGoBack(), forward: site.webContents.navigationHistory.canGoForward(), games: store.list().filter(g => g.progress !== null), ready }); };
-function news(list) { strip(); const p = list.filter(g => g.progress !== null); if (win && !win.isDestroyed()) { win.setProgressBar(p.length ? p.reduce((n, g) => n + g.progress, 0) / p.length : -1); site.webContents.send('games', list); } for (const w of windows.values()) w.webContents.send('games', list); }
+const bar = () => { if (!win || win.isDestroyed()) return; const h = win.webContents.navigationHistory; win.webContents.send('bar', { back: h.canGoBack(), forward: h.canGoForward(), ready }); };
+function news(list) { const p = list.filter(g => g.progress !== null); if (win && !win.isDestroyed()) { win.setProgressBar(p.length ? p.reduce((n, g) => n + g.progress, 0) / p.length : -1); win.webContents.send('games', list); } for (const w of windows.values()) w.webContents.send('games', list); }
 const outside = url => { if (!app.isPackaged && process.env.GAMES_QUIET) return console.log('outside ' + url); try { if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) void shell.openExternal(url); } catch { /* not an address */ } };
 // Everything that wants to leave a page comes by here. Gives true if the page may go there itself
 function route(url, from = null) {
@@ -62,17 +62,16 @@ const guard = (contents, from = null) => { contents.on('will-navigate', e => { i
 const web = { preload: path.join(here, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: ['--games-home=' + HOME] };
 
 function open(at = null) {
-  if (win) { if (at) void site.webContents.loadURL(HOME + at).catch(() => {}); if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; }
-  const was = json('window.json', {}); win = new BrowserWindow({ width: 1000, height: 660, ...was, minWidth: 640, minHeight: 440, title: app.name, icon: path.join(here, 'build/icon.png'), backgroundColor: DARK, show: false, titleBarStyle: 'hidden', titleBarOverlay: { color: DARK, symbolColor: '#e9e2ee', height: BAR }, webPreferences: { preload: path.join(here, 'strip.cjs'), sandbox: true } });
-  site = new WebContentsView({ webPreferences: web }); site.setBackgroundColor('#17121d'); win.contentView.addChildView(site); const fit = () => { const [w, h] = win.getContentSize(); site.setBounds({ x: 0, y: BAR, width: w, height: Math.max(0, h - BAR) }); }; fit(); win.on('resize', fit);
-  win.once('ready-to-show', () => { fit(); win.show(); }); void win.loadFile(path.join(here, 'strip.html')); win.webContents.on('will-navigate', e => e.preventDefault()); guard(site.webContents); const c = site.webContents;
-  for (const e of ['did-navigate', 'did-navigate-in-page']) c.on(e, strip); win.webContents.on('did-finish-load', strip); c.on('page-title-updated', (_, t) => { if (!win.isDestroyed()) win.setTitle(t); });
+  if (win) { if (at) void win.webContents.loadURL(HOME + at).catch(() => {}); if (win.isMinimized()) win.restore(); win.show(); win.focus(); return; }
+  const { width = 1000, height = 660, ...was } = json('window.json', {}); win = new BrowserWindow({ ...was, width: Math.max(width, 760), height, minWidth: 760, minHeight: 440, title: app.name, icon: path.join(here, 'build/icon.png'), backgroundColor: DARK, show: false, titleBarStyle: 'hidden', titleBarOverlay: { color: DARK, symbolColor: '#e9e2ee', height: BAR - 1 /* the line under the bar goes on below the buttons */ }, webPreferences: { ...web, additionalArguments: [...web.additionalArguments, '--games-bar'] } });
+  const w = win, c = win.webContents, show = () => { if (!w.isDestroyed() && !w.isVisible()) w.show(); }; win.once('ready-to-show', show); setTimeout(show, 2000);   // a slow connection must not look like an app that does not start
+  guard(c); for (const e of ['did-navigate', 'did-navigate-in-page']) c.on(e, bar);
   c.on('did-fail-load', (_, code, why, url, main) => { if (main && code !== -3 && mine(url)) void c.loadFile(path.join(here, 'offline.html'), { query: { to: url } }); });
-  win.on('close', () => { if (!win.isMaximized() && !win.isMinimized()) { try { const [width, height] = win.getSize(), [x, y] = win.getPosition(); writeFileSync(file('window.json'), JSON.stringify({ width, height, x, y })); } catch { /* then it opens in the middle */ } } }); win.on('closed', () => { site.webContents?.close(); win = site = null; });
-  keys(win.webContents, win); keys(c, win); void c.loadURL(HOME + (at || '/')).catch(() => {});
+  win.on('close', () => { if (!win.isMaximized() && !win.isMinimized()) { try { const [width, height] = win.getSize(), [x, y] = win.getPosition(); writeFileSync(file('window.json'), JSON.stringify({ width, height, x, y })); } catch { /* then it opens in the middle */ } } }); win.on('closed', () => { win = null; });
+  keys(c, win); void c.loadURL(HOME + (at || '/')).catch(() => {});
 }
 // F11 = full screen, F5 = again, Alt and the arrows = back and forward
-const keys = (contents, w, game = false) => contents.on('before-input-event', (e, i) => { if (i.type !== 'keyDown') return; const h = site?.webContents.navigationHistory; if (i.key === 'F11') { if (!i.isAutoRepeat) w.setFullScreen(!w.isFullScreen()); } else if (game) return; else if (i.key === 'F5') site.webContents.reload(); else if (i.alt && i.key === 'ArrowLeft') h.goBack(); else if (i.alt && i.key === 'ArrowRight') h.goForward(); else return; e.preventDefault(); });
+const keys = (contents, w, game = false) => contents.on('before-input-event', (e, i) => { if (i.type !== 'keyDown') return; const h = contents.navigationHistory; if (i.key === 'F11') { if (!i.isAutoRepeat) w.setFullScreen(!w.isFullScreen()); } else if (game) return; else if (i.key === 'F5') contents.reload(); else if (i.alt && i.key === 'ArrowLeft') h.goBack(); else if (i.alt && i.key === 'ArrowRight') h.goForward(); else return; e.preventDefault(); });
 
 // ---------- a game: an app of its own for Windows, with its own picture and place in the taskbar
 const command = slug => app.isPackaged ? { target: process.execPath, args: '--play=' + slug } : { target: process.execPath, args: '"' + here + '" --play=' + slug };
@@ -106,8 +105,9 @@ async function launch(slug, code = null) {
 const ask = (name, fn) => ipcMain.handle(name, (e, ...a) => { if (!e.senderFrame || e.senderFrame.parent || !mine(e.senderFrame.url)) throw new Error('Not allowed.'); return fn(...a); });
 ask('list', () => store.list()); ask('install', async slug => { await store.update(String(slug)); }); ask('remove', slug => store.remove(String(slug)));
 ask('shortcut', async slug => { slug = String(slug); const g = store.games.get(slug); if (!g) throw new Error('Install the game first.'); const { target, args } = command(slug), icon = await picture(slug), name = g.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/[. ]+$/, '') || slug; if (!shell.writeShortcutLink(path.join(app.getPath('desktop'), name + '.lnk'), 'create', { target, args, description: g.title, icon: icon || process.execPath, iconIndex: 0, appUserModelId: ID + '.' + slug })) throw new Error('Windows did not make the shortcut.'); });
-const button = (name, fn) => ipcMain.on('strip-' + name, e => { if (win && e.sender === win.webContents) fn(); });
-button('back', () => site.webContents.navigationHistory.goBack()); button('forward', () => site.webContents.navigationHistory.goForward()); button('reload', () => site.webContents.reload()); button('restart', () => { if (ready) updater.autoUpdater.quitAndInstall(true, true); });
+// the buttons in the title bar. "look" = the page is new and wants to know how things are
+const press = { look: bar, back: () => win.webContents.navigationHistory.goBack(), forward: () => win.webContents.navigationHistory.goForward(), restart: () => { if (ready) updater.autoUpdater.quitAndInstall(true, true); } };
+ipcMain.on('bar', (e, name) => { if (win && e.sender === win.webContents && e.senderFrame && !e.senderFrame.parent && mine(e.senderFrame.url) && Object.hasOwn(press, name)) press[name](); });
 
 // ---------- a microphone only after a question, once for each game
 const mayFile = 'microphone.json';
@@ -141,7 +141,7 @@ function begin() {
     for (const slug of [...store.games.keys()]) try { await store.update(slug); } catch (e) { console.warn(slug, e.message); }
     if (app.isPackaged && !ready) updater.autoUpdater.checkForUpdates().catch(e => console.warn('app', e.message));
   };
-  updater.autoUpdater.on('update-downloaded', i => { ready = i.version; strip(); }); updater.autoUpdater.on('error', e => console.warn('app', e.message));
+  updater.autoUpdater.on('update-downloaded', i => { ready = i.version; bar(); }); updater.autoUpdater.on('error', e => console.warn('app', e.message));
   setTimeout(look, 3000); setInterval(look, 30 * 60000);
 }
 void app.whenReady().then(begin);

@@ -11,18 +11,27 @@ const members = (title, text, head = 'This is for people with an account') => { 
 const showLobbies = (slug = null) => { const el = $('#lobby-list'); if (!connected) { put(el, offline); return; } return every(10000, async () => { let l; try { l = await api('lobby_list', slug ? { p_game: slug } : {}); } catch (e) { put(el, V.nothing('No answer from the lobby server', e.message)); return; } put(el, l.length ? V.lobbyList(l, !!slug) : V.nothing('Nobody is waiting right now', 'Open a lobby in a game and it shows up here for everybody.')); }); };
 const games = async () => connected ? await api('games_list') : (await fetch('/catalog.json')).json();
 
+// One picture takes the place of another, but only when it has arrived
+const swap = (box, src) => { if (!box || (box.dataset.src || $('img', box)?.getAttribute('src')) === src) return; box.dataset.src = src; const n = new Image(); n.alt = ''; n.src = src; n.decode().catch(() => {}).then(() => { if (box.dataset.src !== src) return; const old = $$('img', box); box.append(n); setTimeout(() => old.forEach(o => o.remove()), 300); }); };
 export async function home() {
-  act(main, { report }); const peek = $('.feature .stage img'), first = peek?.src; const look = e => { const b = e.target.closest('[data-peek]'); if (b) $('.feature .stage img').src = b.dataset.peek; }; main.addEventListener('mouseover', look); main.addEventListener('focusin', look); main.addEventListener('click', look); $('.feature')?.addEventListener('mouseleave', () => { $('.feature .stage img').src = first; });
-  void showLobbies(); let list; try { list = await games(); } catch (e) { return oops(e); } if (!list.length) return;
-  const facts = $('.feature .facts'); if (facts) { const t = document.createElement('template'); t.innerHTML = String(V.feature(list[0])); if ($('.feature h1 a').getAttribute('href') === '/game/' + list[0].slug + '/') facts.replaceWith($('.facts', t.content)); else $('.feature').replaceWith(t.content); }
-  const draw = () => { const q = $('#q').value.trim().toLowerCase(), by = { new: () => 0, score: (a, b) => (b.up + 1) / (b.up + b.down + 2) - (a.up + 1) / (a.up + a.down + 2), live: (a, b) => b.playing - a.playing || b.lobbies - a.lobbies, name: (a, b) => a.title.localeCompare(b.title) }[$('#sort').value], l = list.filter(g => !q || (g.title + ' ' + g.tagline + ' ' + g.tags.join(' ') + ' ' + g.developer).toLowerCase().includes(q)).sort(by); put($('#game-list'), l.length ? V.gameList(l, !q) : V.nothing('No game fits', 'Try another word.')); };
+  act(main, { report }); let list = [], shown = $('.show')?.dataset.slug, wait = 0; const cover = () => { const g = list.find(x => x.slug === shown); if (g) swap($('.large'), V.pic(g.cover)); };
+  const mark = () => { for (const t of $$('[data-game]')) t.classList.toggle('on', t.dataset.game === shown); }, fresh = g => { const t = document.createElement('template'); t.innerHTML = String(V.show(g)); return t.content; };
+  // the big one stays the same element, so its pictures can change softly
+  const pick = slug => { const g = list.find(x => x.slug === slug); if (!g || slug === shown) return; shown = slug; const el = $('.show'); el.dataset.slug = slug; $('.info', el).replaceWith($('.info', fresh(g))); $('.large', el).href = '/game/' + slug + '/'; cover(); swap($('.drop'), V.scene(g)); mark(); };
+  // The mouse has to rest on a small one for a moment, or the games on the way up to the button would change the big one
+  const look = e => { clearTimeout(wait); const b = e.target.closest('[data-peek]'), t = e.target.closest('[data-game]'); if (b) swap($('.large'), b.dataset.peek); else if (t && e.type !== 'click') { if (e.type === 'focusin') pick(t.dataset.game); else wait = setTimeout(pick, 110, t.dataset.game); } };
+  for (const k of ['mouseover', 'focusin', 'click']) main.addEventListener(k, look);
+  void showLobbies(); try { list = await games(); } catch (e) { return oops(e); } if (!list.length) return;
+  if (!$('.show')) { $('.front').prepend(fresh(list[0])); shown = list[0].slug; } else if (shown === list[0].slug) $('.show .facts').replaceWith($('.facts', fresh(list[0]))); else pick(list[0].slug);
+  $('.show').addEventListener('mouseleave', cover);
+  const draw = () => { const q = $('#q').value.trim().toLowerCase(), by = { new: () => 0, score: (a, b) => (b.up + 1) / (b.up + b.down + 2) - (a.up + 1) / (a.up + a.down + 2), live: (a, b) => b.playing - a.playing || b.lobbies - a.lobbies, name: (a, b) => a.title.localeCompare(b.title) }[$('#sort').value], l = list.filter(g => !q || (g.title + ' ' + g.tagline + ' ' + g.tags.join(' ') + ' ' + g.developer).toLowerCase().includes(q)).sort(by); put($('#game-list'), l.length ? V.gameList(l, !q) : V.nothing('No game fits', 'Try another word.')); mark(); };
   $('#find').hidden = list.length < 5; $('#q').oninput = draw; $('#sort').onchange = draw; draw();
 }
 export async function lobbies() { act(main, { report }); await showLobbies(); }
 
 export async function game() {
   const slug = location.pathname.split('/')[2]; let g = null, at = 0;
-  const load = async () => { if (connected) g = await api('game_get', { p_slug: slug }); else { const c = await fetch('/catalog.json').then(r => r.json()); g = c.find(x => x.slug === slug); if (!g) throw Object.assign(new Error('There is no game here.'), { status: 404 }); } };
+  const load = async () => { at = 0; if (connected) g = await api('game_get', { p_slug: slug }); else { const c = await fetch('/catalog.json').then(r => r.json()); g = c.find(x => x.slug === slug); if (!g) throw Object.assign(new Error('There is no game here.'), { status: 404 }); } };
   const mine = () => { const el = $('#my-review'); if (!connected) return put(el, ''); if (g.mine) return put(el, ''); const r = g.me?.review;
     if (!me) return put(el, html`<p class="dim">Sign in and play for five minutes to write a review.</p>`); if ((g.me?.seconds || 0) < 300 && !r) return put(el, html`<p class="dim">You can write a review after five minutes of play.</p>`); if (r?.hidden) return put(el, html`<p class="dim">Your review was taken down.</p>`);
     put(el, html`<form class="write"><fieldset><legend>Do you recommend ${g.title}?</legend><label class="thumb-vote good"><input type="radio" name="up" value="1" required ${r?.up === true ? html`checked` : ''}>${icon('up')}Yes</label><label class="thumb-vote bad"><input type="radio" name="up" value="0" ${r?.up === false ? html`checked` : ''}>${icon('up', 'down')}No</label></fieldset><label>Your review, if you like<textarea name="body" rows="4" maxlength="2000">${r?.body || ''}</textarea></label><p class="error" role="alert"></p><div class="row"><button class="button go">${r ? 'Save changes' : 'Publish review'}</button>${r ? html`<button type="button" class="button" data-do="unreview">Delete</button>` : ''}</div></form>`);
@@ -38,7 +47,9 @@ export async function game() {
     more: async b => { const ul = $('.reviews'), l = await api('reviews_list', { p_slug: slug, p_sort: $('#review-sort').value, p_skip: ul.children.length }); ul.insertAdjacentHTML('beforeend', String(html`${l.map(V.review)}`)); if (l.length < 20) b.remove(); },
     film: b => { const f = document.createElement('iframe'); f.src = 'https://www.youtube-nocookie.com/embed/' + g.video + '?autoplay=1'; f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture'; f.title = 'Trailer'; b.replaceWith(f); },
   });
-  main.addEventListener('click', e => { const b = e.target.closest('[data-shot]'); if (!b || !g) return; at = +b.dataset.shot; put($('#gallery'), V.gallery(g, at)); $$('[data-shot]')[at]?.focus({ preventScroll: true }); });
+  // the small pictures change the big one, by mouse too, but never while the trailer runs
+  const look = e => { const b = e.target.closest('[data-shot]'); if (!b || !g || (e.type === 'mouseover' && (+b.dataset.shot === at || $('#gallery iframe')))) return; at = +b.dataset.shot; put($('#gallery .stage'), V.stage(g, at)); $$('[data-shot]').forEach((x, i) => { if (i === at) x.setAttribute('aria-current', 'true'); else x.removeAttribute('aria-current'); }); };
+  main.addEventListener('click', look); main.addEventListener('mouseover', look);
   try { await again(); } catch (e) { if (e.status === 404) return gone(e.message); oops(e); return; } onMe(() => again().catch(oops)); if (location.hash) $(location.hash)?.scrollIntoView();
 }
 export const gone = (text = 'There is nothing at this address.') => { document.title = 'Not found · ' + CONFIG.site.name; put(main, V.nothing('Not found', text, html`<a class="button" href="/">To all games</a>`)); };

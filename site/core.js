@@ -79,7 +79,9 @@ export async function loadMe() {
 }
 export const setMe = m => { me = m; drawAccount(); };
 export async function start() {
-  bar(); drawAccount(); if (!auth) return; await loadMe(); setInterval(beat, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden) void beat(); });
+  // somebody with an account does not see "Sign in" for a moment on every page
+  let known = false; try { known = !!localStorage.getItem('games-auth'); } catch { /* a guest then */ }
+  bar(); if (!auth || !known) drawAccount(); if (!auth) return; await loadMe(); setInterval(beat, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden) void beat(); });
   // signed in or out in another tab
   let id = (await auth.getSession()).data.session?.user.id; auth.onAuthStateChange((_, s) => { if (s?.user.id !== id) { id = s?.user.id; setTimeout(loadMe, 0); } });
 }
