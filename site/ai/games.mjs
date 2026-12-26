@@ -2,6 +2,7 @@
 // Puts a browser game on {{site}} and keeps it there. One file, needs only Node 18 or newer.
 //   node games.mjs help
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,7 @@ const HELP = [
   'node games.mjs whoami | logout',
   'node games.mjs check [ADDRESS]     what is wrong or missing here, and online if there is an address',
   'node games.mjs github NAME         makes a public repository and turns on GitHub Pages. Asks for --public first',
+  'node games.mjs files [FOLDER]      writes files.json into the folder of the finished game, for the Windows app',
   'node games.mjs add [ADDRESS]       puts the game on the site, hidden. Prints its short name for the SDK',
   'node games.mjs publish [ADDRESS]   the same, and sends it to the review',
   'node games.mjs status              all games of this account',
@@ -142,6 +144,13 @@ async function check([given]) {
   if (out.some(l => l.startsWith('FIX'))) process.exitCode = 1;
 }
 
+// ---------- files.json: what belongs to the game. With it the Windows app loads everything at once, and later only what has changed
+const listFiles = dir => {
+  const out = {}, walk = at => { for (const e of readdirSync(path.join(dir, at), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) { const p = at + e.name; if (e.name.startsWith('.') || e.name === 'node_modules' || ['files.json', 'games.mjs'].includes(p)) continue; if (e.isDirectory()) walk(p + '/'); else if (e.isFile()) { const b = readFileSync(path.join(dir, p)); out[p] = { hash: createHash('sha256').update(b).digest('hex'), size: b.length }; } } }; walk('');
+  writeFileSync(path.join(dir, 'files.json'), JSON.stringify({ files: out }) + '\n'); return Object.keys(out).length;
+};
+async function files([dir = '.']) { if (!existsSync(path.join(dir, 'index.html'))) stop('There is no index.html in ' + dir + '. Name the folder of the finished game: node games.mjs files dist'); say(path.join(dir, 'files.json') + ' names ' + listFiles(dir) + ' files. Upload it with the game, and write it again after every change.'); }
+
 // ---------- on the site
 const STATES = { draft: 'is hidden, only the owner sees it', pending: 'waits for its review. A person looks at every new game', published: 'is on the site', hidden: 'was taken down' };
 const show = (g, game) => {
@@ -180,8 +189,8 @@ async function githubPages(args) {
   const send = (from, repo, branch) => {
     const url = remoteOf(repo), there = must(git([...helper, 'ls-remote', '--heads', url, branch]), 'The repository cannot be read.'), t = mkdtempSync(path.join(os.tmpdir(), 'games-')); try {
       const g = (...a) => must(git([...helper, ...a], { cwd: t }), 'git ' + a[0] + ' did not work.'); g('init', '-q'); g('checkout', '-q', '-b', branch); if (there) { g('fetch', '-q', '--depth', '1', url, branch); if (!g('log', '-1', '--format=%s', 'FETCH_HEAD').startsWith(MARK)) stop('The branch ' + branch + ' of ' + repo + ' has something else in it. Choose another name.'); }
-      cpSync(from, t, { recursive: true, filter: s => path.basename(s) !== '.git' && path.basename(s) !== 'node_modules' }); if (only) for (const p of ['games.json', f.cover, f.icon, ...(Array.isArray(f.screenshots) ? f.screenshots : [])].filter(x => text(x)).map(x => x.replace(/^(\.\/|\/)/, ''))) { if (p.includes('..') || !existsSync(p)) stop('There is no file ' + p + '.'); cpSync(p, path.join(t, p)); } writeFileSync(path.join(t, '.nojekyll'), '');
-      g('add', '-A'); const bad = g('ls-files').split('\n').filter(p => SECRET.test(p)); if (bad.length) stop('These files look secret and must not be public: ' + bad.join(', ')); g('-c', 'user.name=' + who.login, '-c', 'user.email=' + mail, 'commit', '-q', '-m', MARK); g('push', '-q', '--force', url, branch);
+      cpSync(from, t, { recursive: true, filter: s => path.basename(s) !== '.git' && path.basename(s) !== 'node_modules' }); listFiles(t); if (only) for (const p of ['games.json', f.cover, f.icon, ...(Array.isArray(f.screenshots) ? f.screenshots : [])].filter(x => text(x)).map(x => x.replace(/^(\.\/|\/)/, ''))) { if (p.includes('..') || !existsSync(p)) stop('There is no file ' + p + '.'); cpSync(p, path.join(t, p)); } writeFileSync(path.join(t, '.nojekyll'), '');
+      g('-c', 'core.autocrlf=false', 'add', '-A'); const bad = g('ls-files').split('\n').filter(p => SECRET.test(p)); if (bad.length) stop('These files look secret and must not be public: ' + bad.join(', ')); g('-c', 'user.name=' + who.login, '-c', 'user.email=' + mail, 'commit', '-q', '-m', MARK); g('push', '-q', '--force', url, branch);
     } finally { rmSync(t, { recursive: true, force: true }); } };
   let repo = who.login + '/' + name, branch = 'main';
   if (only) { const v = seen(repo); if (v && v !== 'PUBLIC') stop(repo + ' exists and is private. Choose another name.'); if (!v) must(gh(['repo', 'create', repo, '--public']), 'The repository could not be made.'); send(dir, repo, 'main'); }
@@ -202,5 +211,5 @@ async function githubPages(args) {
   say('The game is online: ' + url + '\nNext: node games.mjs publish ' + repo);
 }
 
-const DO = { setup, update, login, code, name, whoami, logout, check, github: githubPages, add, publish, status }, [cmd, ...rest] = process.argv.slice(2);
+const DO = { setup, update, login, code, name, whoami, logout, check, files, github: githubPages, add, publish, status }, [cmd, ...rest] = process.argv.slice(2);
 try { if (!cmd || /^(-h|--help|help)$/.test(cmd)) say(HELP); else if (!Object.hasOwn(DO, cmd)) stop('There is no command ' + cmd + '.\n\n' + HELP); else await DO[cmd](rest); } catch (e) { console.error(e.plain ? e.message : e); process.exitCode = Number.isInteger(e.code) ? e.code : 1; }

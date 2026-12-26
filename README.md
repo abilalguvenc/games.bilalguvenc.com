@@ -38,6 +38,26 @@ The site shows no games before steps 1 and 2 are done: the database reads them f
    Now there is a page `/admin/` for new games and reports. The games from `catalog/` become yours when you add their repository under **Publish a game**.
 7. **Donations.** Add your links to `config.json`: `"donate": [{ "label": "Ko-fi", "url": "https://ko-fi.com/…" }]`. Until then the support page says that donations are not open yet.
 
+## The Windows app
+
+The folder `desktop/` is a small window for Windows, made with Electron. It shows the live site, so a change of the site is in the app at once and needs no new version of the app. Only the strip at the top, the downloads and the windows belong to the app itself.
+
+- **Play** brings the game up to date, then opens it in a window of its own, with its own picture in the taskbar. Its files lie on the computer, but it keeps its real address, so lobbies, achievements and saves work as in a browser.
+- Downloaded games are checked at the start, before every game, and every half hour. A running game keeps its version until it is closed.
+- Without internet, a downloaded game starts from the disk.
+- `site/desk.js` is the part of the site that only shows in the app: Install, Remove, Desktop shortcut.
+- Google and the others sign nobody in inside an app. That happens in the browser, and `/desktop/` sends the answer back.
+
+A new version of the app: raise `version` in `desktop/package.json`, commit and push. `.github/workflows/desktop.yml` builds it and puts it under Releases, and the installed apps update themselves. The installer is not signed, so Windows warns when it is opened the first time.
+
+```sh
+cd desktop           # needs Node 22.12 or newer
+npm install
+npm test
+npm start            # with the live site. For your own: GAMES_SITE=http://localhost:8420 GAMES_DATA=.local npm start
+npm run build        # dist/Games-Setup.exe
+```
+
 ## Add a game
 
 The short way: say `Put my game on games.bilalguvenc.com. Read https://games.bilalguvenc.com/ai.md and follow it.` to an AI in the folder of the game. `site/ai/` has what it reads: the guide `ai.md`, short docs that it copies into the project, and `games.mjs`, a command line tool in one file. The tool signs in with a code from a mail, checks the game, makes a GitHub repository with GitHub Pages if there is none, and publishes. It keeps the sign-in in `~/.games-site/`, never in the project. When a field of `games.json` or the SDK changes, change `site/ai/` and `site/texts.js` too.

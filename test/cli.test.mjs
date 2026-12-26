@@ -52,7 +52,7 @@ test('GitHub: asks first, then makes the repository and the page', async () => {
 
 test('only the finished game: the source stays here', async () => {
   const d = project('closed', { 'games.json': JSON.stringify(FILE), 'src/secret-idea.js': 'x', 'dist/index.html': starter, ...PICS }), go = at(d); assert.match((await go('github', 'closed-build', '--folder', 'dist', '--only-build')).out, /source stays private/); const bare = path.join(tmp, 'hub/mia-dev/closed-build.git'), list = () => git(bare, 'ls-tree', '-r', '--name-only', 'main').split('\n').sort();
-  for (let i = 0; i < 2; i++) { const r = await go('github', 'closed-build', '--folder', 'dist', '--only-build', '--public'); assert.equal(r.code, 0, r.out); assert.deepEqual(list(), ['.nojekyll', 'games.json', 'index.html', ...Object.keys(PICS)].sort()); } assert.ok(!existsSync(path.join(d, '.git')));
+  for (let i = 0; i < 2; i++) { const r = await go('github', 'closed-build', '--folder', 'dist', '--only-build', '--public'); assert.equal(r.code, 0, r.out); assert.deepEqual(list(), ['.nojekyll', 'files.json', 'games.json', 'index.html', ...Object.keys(PICS)].sort()); } assert.deepEqual(Object.keys(JSON.parse(git(bare, 'show', 'main:files.json')).files), ['index.html']); assert.ok(!existsSync(path.join(d, '.git')));
   const r = await go('github', 'dot-chase', '--folder', 'dist', '--only-build', '--public'); assert.equal(r.code, 1); assert.match(r.out, /something else in it/, 'never over the work of somebody'); assert.match(git(path.join(tmp, 'hub/mia-dev/dot-chase.git'), 'log', '-1', '--format=%s', 'main'), /First version/);
 });
 

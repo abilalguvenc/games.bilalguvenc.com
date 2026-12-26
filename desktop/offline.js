@@ -1,0 +1,1 @@
+const to = new URLSearchParams(location.search).get('to'); document.querySelector('button').onclick = () => { if (/^https?:/.test(to)) location.href = to; }; addEventListener('online', () => document.querySelector('button').click());

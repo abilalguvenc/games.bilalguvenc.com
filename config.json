@@ -3,7 +3,8 @@
     "url": "https://games.bilalguvenc.com",
     "name": "games.bilalguvenc.com",
     "github": "https://github.com/abilalguvenc",
-    "mail": "hello@bilalguvenc.com"
+    "mail": "hello@bilalguvenc.com",
+    "app": "https://github.com/abilalguvenc/games.bilalguvenc.com/releases/latest/download/Games-Setup.exe"
   },
   "supabase": {
     "url": "https://zgqxmpuebakvlnpgilda.supabase.co",

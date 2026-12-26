@@ -25,7 +25,7 @@ createServer(async (req, res) => {
   try {
     if (await B.handle(req, res)) { if (/^\/auth\/v1\/(signup|verify)/.test(req.url)) await firstIsAdmin(); return; } const at = new URL(req.url, home).pathname;
     if (at === '/app.js') return text(res, TYPES['.js'], await appJs(config, false)); if (at === '/style.css') return text(res, TYPES['.css'], styleCss()); if (at === '/sdk/v1.js') return text(res, TYPES['.js'], sdkJs(config));
-    const ai = aiFiles(config)[at]; if (ai) return text(res, at.endsWith('.mjs') ? TYPES['.js'] : 'text/markdown; charset=utf-8', ai);
+    if (at === '/desktop.json') return text(res, 'application/json', JSON.stringify({ api: home, key: 'local' })); const ai = aiFiles(config)[at]; if (ai) return text(res, at.endsWith('.mjs') ? TYPES['.js'] : 'text/markdown; charset=utf-8', ai);
     if (FONTS[at]) { res.writeHead(200, { 'content-type': 'font/woff2' }); return createReadStream(FONTS[at]).pipe(res); }
     if (/\.\w+$/.test(at) && file(req, res, path.join(root, 'site'), at)) return;
     const games = await Promise.all((await B.rpc(null, 'games_list')).map(g => B.rpc(null, 'game_get', { p_slug: g.slug }))), pages = makePages({ config, games }), page = pages[at.endsWith('/') ? at : at + '/'];

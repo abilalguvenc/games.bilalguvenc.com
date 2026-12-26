@@ -26,3 +26,7 @@ If nobody is signed in to GitHub, it prints an address and a code: show both to 
 On GitHub Pages the game lies in a folder (`name.github.io/my-game/`). Paths that start with / break there: use `./`, in Vite `base: './'`.
 
 After a change: commit and push. With `--folder` run the same command again.
+
+## The Windows app
+
+The site has an app that downloads games and keeps them up to date. A game in one file needs nothing. If it has more files, `node games.mjs files dist` writes the list `files.json` beside its page: run it after every build. `github --folder` does it by itself.

@@ -5,12 +5,13 @@ import { face, playLink } from './views.js';
 
 export const CONFIG = __CONFIG__;   // config.json, put in by the build
 export const connected = !!CONFIG.supabase.url;
+export const desk = globalThis.desktopGames || null;   // only in the Windows app, see desk.js
 export const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
 export const put = (el, h) => { if (el) el.innerHTML = String(h); };
 export const params = new URLSearchParams(location.search);
 
 export class ApiError extends Error { constructor(m, status) { super(m); this.status = status; } }
-export const auth = connected ? new AuthClient({ url: CONFIG.supabase.url + '/auth/v1', headers: { apikey: CONFIG.supabase.key }, storageKey: 'games-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: location.pathname !== '/easyqa/' /* the code there is for EasyQA */, flowType: 'pkce' }) : null;
+export const auth = connected ? new AuthClient({ url: CONFIG.supabase.url + '/auth/v1', headers: { apikey: CONFIG.supabase.key }, storageKey: 'games-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: !['/easyqa/', '/desktop/'].includes(location.pathname) /* the code there is for EasyQA, or for the Windows app */, flowType: 'pkce' }) : null;
 const bearer = async () => { const s = auth && (await auth.getSession()).data.session; return s ? { authorization: 'Bearer ' + s.access_token } : {}; };
 export async function api(fn, args = {}) {
   if (!connected) throw new ApiError('The server of this site is not connected yet.', 0);
@@ -48,7 +49,16 @@ export const report = async b => { if (!me) return signIn(); const f = await que
 
 function drawAccount() {
   const el = $('#account'); if (!el) return;
-  put(el, me ? html`<a class="me" href="/u/?n=${me.username}">${face(me)}<span>${me.name}</span></a><a href="/account/">Account</a>` : html`<a class="button" href="/signin/?next=${encodeURIComponent(location.pathname + location.search)}">Sign in</a>`);
+  const go = (href, i, t) => html`<a href="${href}">${icon(i)}${t}</a>`;
+  put(el, me ? html`<button type="button" class="me" aria-expanded="false" aria-controls="menu" aria-label="${me.name}, your menu">${face(me)}<span>${me.name}</span>${icon('more')}</button><div id="menu" hidden><div class="head">${face(me)}<div><b>${me.name}</b><small>${me.username}</small></div></div>${go('/u/?n=' + me.username, 'person', 'Your profile')}${go('/account/', 'gear', 'Account')}${go('/publish/', 'pad', 'Your games')}${me.admin ? go('/admin/', 'shield', 'Admin') : ''}${CONFIG.site.app && !desk ? go(CONFIG.site.app, 'windows', 'Windows app') : ''}<button type="button" data-out>${icon('door')}Sign out</button></div>` : html`<a class="button" href="/signin/?next=${encodeURIComponent(location.pathname + location.search)}">Sign in</a>`);
+}
+// the menu under the own name, and the bar that turns solid as soon as something lies under it
+function bar() {
+  const top = $('header.site'), el = $('#account'); if (!top || !el) return; const stuck = () => top.classList.toggle('stuck', scrollY > 8); addEventListener('scroll', stuck, { passive: true }); stuck();
+  const menu = () => $('#menu'), open = on => { const m = menu(); if (!m || m.hidden === !on) return; m.hidden = !on; $('.me', el).setAttribute('aria-expanded', String(on)); }, items = () => $$('#menu a, #menu button');
+  el.addEventListener('click', async e => { if (e.target.closest('.me')) open(menu().hidden); else if (e.target.closest('[data-out]')) { await auth.signOut(); location.href = '/'; } });
+  document.addEventListener('pointerdown', e => { if (!el.contains(e.target)) open(false); }); document.addEventListener('keydown', e => { if (e.key === 'Escape' && menu() && !menu().hidden) { open(false); $('.me', el).focus(); } }); el.addEventListener('focusout', e => { if (e.relatedTarget && !el.contains(e.relatedTarget)) open(false); });
+  el.addEventListener('keydown', e => { const m = menu(); if (!m) return; const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!step) return; e.preventDefault(); open(true); const l = items(), i = l.indexOf(document.activeElement); l[i < 0 ? (step > 0 ? 0 : l.length - 1) : (i + step + l.length) % l.length].focus(); });
 }
 const shown = new Set(JSON.parse(sessionStorage.getItem('invites') || '[]'));
 function news(box) {
@@ -69,7 +79,7 @@ export async function loadMe() {
 }
 export const setMe = m => { me = m; drawAccount(); };
 export async function start() {
-  drawAccount(); if (!auth) return; await loadMe(); setInterval(beat, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden) void beat(); });
+  bar(); drawAccount(); if (!auth) return; await loadMe(); setInterval(beat, 30000); document.addEventListener('visibilitychange', () => { if (!document.hidden) void beat(); });
   // signed in or out in another tab
   let id = (await auth.getSession()).data.session?.user.id; auth.onAuthStateChange((_, s) => { if (s?.user.id !== id) { id = s?.user.id; setTimeout(loadMe, 0); } });
 }

@@ -1,0 +1,62 @@
+{
+  "name": "bilalguvenc-games",
+  "productName": "bilalguvenc Games",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "description": "The games of games.bilalguvenc.com as a Windows app.",
+  "author": "bilalguvenc",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/store.test.mjs",
+    "build": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.bilalguvenc.games",
+    "files": [
+      "*.js",
+      "*.cjs",
+      "*.html",
+      "build/icon.png",
+      "!node_modules/**/*.{md,map,d.ts}"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Games-Setup.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "abilalguvenc",
+      "repo": "games.bilalguvenc.com",
+      "releaseType": "release"
+    }
+  }
+}
